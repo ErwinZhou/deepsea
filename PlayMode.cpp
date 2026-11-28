@@ -39,9 +39,7 @@ PlayMode::PlayMode(LevelId start_level, Checkpoint const &entry, std::string con
 		level2.emplace(fish_texture, fish_height, max_swim_speed);
 		// loose puzzle items come back beside the checkpoint
 		std::optional<Body2D> belly = entry.belly_contents;
-		bool jelly_nearby = entry.jelly_nearby || developer_mode;
 		if (entry.puzzle_flags != 0 && belly && belly->kind != Body2D::Rock && belly->kind != Body2D::Trash) {
-			jelly_nearby = jelly_nearby || belly->kind == Body2D::Jelly;
 			belly.reset();
 		}
 		carried_body = level2->setup(physics, camera, fish_body, belly);
@@ -53,7 +51,7 @@ PlayMode::PlayMode(LevelId start_level, Checkpoint const &entry, std::string con
 		}
 
 		// place the jellyfish beside the final spawn
-		if (jelly_nearby) {
+		if (!level2->has_jelly()) {
 			level2->place_jelly_nearby(physics, fish_body);
 		}
 
@@ -142,9 +140,6 @@ bool PlayMode::handle_event(SDL_Event const &evt, glm::uvec2 const &) {
 		input.space = pressed;
 		if (!pressed) input.suppress_suction = false;
 		break;
-	case SDLK_ESCAPE:
-		if (pressed) Mode::set_current(nullptr);
-		break;
 	default: return false;
 	}
 	return true;
@@ -195,16 +190,15 @@ void PlayMode::update(float elapsed) {
 		//control responsiveness based on https://www.gamedeveloper.com/design/principles-of-virtual-sensation
 		if (input.space) fish_visual_angle = target_angle;
 	}
-	if (level1) {
-		hit_stop = level1->before_physics(physics, elapsed);
-	}
-
 	// step physics at a fixed rate so it plays the same at any frame rate
 	accumulated_time += std::min(elapsed, 0.1f);
 	while (accumulated_time >= UnderwaterPhysics::fixed_step) {
-		auto &fish = physics.bodies[fish_body];
 		// suck first, so a rock at the mouth isn't bumped away by the collision
 		update_interaction();
+		if (level1) {
+			hit_stop = std::max(hit_stop, level1->before_physics(physics, float(UnderwaterPhysics::fixed_step)));
+		}
+		auto &fish = physics.bodies[fish_body];
 		glm::vec2 swim_thrust = move * swim_force;
 		if (carried_body && (physics.bodies[*carried_body].kind == Body2D::Rock
 			|| physics.bodies[*carried_body].kind == Body2D::Key || physics.bodies[*carried_body].kind == Body2D::Pipe) && move != glm::vec2(0.0f)) {
@@ -285,7 +279,7 @@ void PlayMode::update(float elapsed) {
 			pending_save = progress;
 			pending_save->belly_contents = carried_contents();
 
-			//restore the jellyfish only if it was brought into level 2
+			//bring the jellyfish back beside the checkpoint
 			pending_save->jelly_nearby = level2->has_jelly();
 			if (pending_save->belly_contents && pending_save->belly_contents->kind == Body2D::Jelly) {
 				pending_save->belly_contents.reset();
@@ -416,10 +410,24 @@ void PlayMode::spit() {
 	if (!carried_body) return;
 	auto const &fish = physics.bodies[fish_body];
 	auto &body = physics.bodies[*carried_body];
-	// place it past the mouth, inside the level
-	body.position = fish.position + facing * (fish.radius + body.radius + std::abs(facing.x) * body.half_segment + spit_clearance);
+	glm::vec2 release = fish.position + facing * (fish.radius + body.radius + std::abs(facing.x) * body.half_segment + spit_clearance);
 	const glm::vec2 extent(body.radius + body.half_segment, body.radius);
-	body.position = glm::clamp(body.position, physics.bounds_min + extent, physics.bounds_max - extent);
+	release = glm::clamp(release, physics.bounds_min + extent, physics.bounds_max - extent);
+	//check the whole path out of the mouth, including the pipe's straight section
+	Body2D shot = body;
+	shot.position = fish.position;
+	shot.velocity = release - fish.position;
+	float travel = 1.0f;
+	for (StaticBox2D const &wall : physics.obstacles) {
+		const glm::vec2 reach(body.half_segment, 0.0f);
+		const StaticBox2D box{wall.min - reach, wall.max + reach};
+		glm::vec2 offset = shot.position - glm::clamp(shot.position, box.min, box.max);
+		//keep holding a large item if there is no room to release it
+		if (glm::dot(offset, offset) < body.radius * body.radius - 0.00001f) return;
+		glm::vec2 contact;
+		travel = std::min(travel, hit_time(shot, box, 1.0f, &contact));
+	}
+	body.position = shot.position + shot.velocity * travel;
 	body.velocity = body.kind == Body2D::Jelly ? glm::vec2(0.0f) : fish.velocity;
 	body.force = glm::vec2(0.0f);
 	body.active = true;

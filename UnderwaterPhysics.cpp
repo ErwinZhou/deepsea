@@ -60,7 +60,23 @@ void UnderwaterPhysics::step() {
 			body.velocity += body.force * body.inverse_mass * dt;
 			// drag as exponential decay, so it doesn't depend on the step size
 			body.velocity *= std::exp(-body.drag * dt);
-			body.position += body.velocity * dt;
+			float travel = dt;
+			glm::vec2 contact;
+			if (body.kind != Body2D::Fish && body.kind != Body2D::Wheel) {
+				const glm::vec2 reach(body.half_segment, 0.0f);
+				for (StaticBox2D const &wall : obstacles) {
+					glm::vec2 at;
+					float when = hit_time(body, {wall.min - reach, wall.max + reach}, dt, &at);
+					if (when < travel) { travel = when; contact = at; }
+				}
+			}
+			body.position += body.velocity * travel;
+			if (travel < dt) {
+				glm::vec2 normal = glm::normalize(body.position - contact);
+				body.position += 0.001f * normal;
+				float closing_speed = glm::dot(body.velocity, normal);
+				if (closing_speed < 0.0f) body.velocity -= (1.0f + restitution) * closing_speed * normal;
+			}
 		}
 		body.force = glm::vec2(0.0f);
 	}

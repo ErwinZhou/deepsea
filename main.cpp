@@ -228,7 +228,8 @@ int main(int argc, char **argv) {
 					on_resize();
 				}
 				auto current = Mode::current;
-				if (evt.type == SDL_EVENT_KEY_DOWN && evt.key.key == SDLK_F2) {
+				if (evt.type == SDL_EVENT_KEY_DOWN && !evt.key.repeat &&
+					(evt.key.key == SDLK_ESCAPE || evt.key.key == SDLK_F2)) {
 					if (auto game = std::dynamic_pointer_cast<PlayMode>(current)) {
 						auto resume = [&, game](int value) {
 							brightness = value;
@@ -236,12 +237,13 @@ int main(int argc, char **argv) {
 							Mode::set_current(game);
 							Sound::set_paused(false);
 						};
-						auto menu = std::make_shared<BrightnessMode>(brightness_file, brightness, resume);
+						auto menu = std::make_shared<BrightnessMode>(brightness_file,
+							brightness.value_or(BrightnessMode::default_brightness), resume);
 						game->clear_input();
 						Sound::set_paused(true);
 						Mode::set_current(menu);
+						continue;
 					}
-					continue;
 				}
 				//handle input:
 				if (current && current->handle_event(evt, window_size)) {

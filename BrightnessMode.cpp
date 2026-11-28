@@ -84,6 +84,7 @@ bool BrightnessMode::handle_event(SDL_Event const &event, glm::uvec2 const &wind
 		resume(brightness);
 		break;
 	case SDLK_ESCAPE:
+		if (event.key.repeat) break;
 		if (previous_brightness) resume(*previous_brightness);
 		else Mode::set_current(nullptr);
 		break;

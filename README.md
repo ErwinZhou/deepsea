@@ -15,7 +15,7 @@ node Maekfile.js
 ./dist/game
 ```
 
-On Windows, run `dist\game.exe`. Escape quits.
+On Windows, run `dist\game.exe`. Escape opens brightness settings; Enter applies them and returns to the game. Escape cancels the adjustment. Close the window to quit.
 
 For testing, `--level 2` starts Level 2 fresh, `--level 2-dev` adds fast swimming with Shift and a wider camera, and `--level 2-chase` starts after activating the machine with the same developer controls. `--level 3` previews the exit. These commands leave checkpoint saves alone.
 

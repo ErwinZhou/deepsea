@@ -222,7 +222,7 @@ void Level2::check_puzzle_hits(UnderwaterPhysics &physics) {
 		float co = std::cos(seal.angle), si = std::sin(seal.angle);
 		glm::vec2 offset = contact - seal.center;
 		glm::vec2 local(co * offset.x + si * offset.y, -si * offset.x + co * offset.y);
-		float tolerance = 1.2f * (body.radius + 0.55f + 0.5f * glm::length(target.texel_size * seal.size));
+		float tolerance = 1.2f * (body.radius + 1.25f + 0.5f * glm::length(target.texel_size * seal.size));
 		bool cracked = false;
 		for (glm::vec2 const &pixel : target.cracks) {
 			if (glm::distance(seal.size * glm::vec2(pixel.x - 0.5f, 0.5f - pixel.y), local) <= tolerance) {
