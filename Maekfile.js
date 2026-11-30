@@ -157,7 +157,6 @@ let copies = [
 	maek.COPY('assets/level2/key_scanner_locked.png', 'dist/level2/key_scanner_locked.png'),
 	maek.COPY('assets/level2/key_scanner_unlocked.png', 'dist/level2/key_scanner_unlocked.png'),
 	maek.COPY('assets/level2/flashlight.png', 'dist/level2/flashlight.png'),
-	maek.COPY('assets/level2/small_fish_eyes.png', 'dist/level2/small_fish_eyes.png'),
 	maek.COPY('assets/level2/worm.png', 'dist/level2/worm.png'),
 	maek.COPY('assets/level2/ruins_background.png', 'dist/level2/ruins_background.png'),
 	maek.COPY('assets/level2/door.png', 'dist/level2/door.png'),

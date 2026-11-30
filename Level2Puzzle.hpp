@@ -20,7 +20,7 @@ struct Level2Puzzle {
 		glm::vec2 const &chest_position, glm::vec2 const &machine_position, size_t key_index, float pit_depth = 0.0f,
 		size_t ground_start = 0);
 	void decorate(UnderwaterPhysics const &physics, std::mt19937 random, glm::vec2 tunnel_edges,
-		float fish_group_x, glm::vec2 door_center, std::array<StaticBox2D, 3> const &roofs);
+		glm::vec2 door_center, std::array<StaticBox2D, 3> const &roofs);
 	void draw_decorations(DrawSprites const &sprites, glm::mat4 const &world_to_clip) const;
 	void check_puzzle_hits(UnderwaterPhysics &physics, Checkpoint *progress = nullptr);
 	void update(float elapsed, UnderwaterPhysics &physics, size_t player_body, Camera2D const &camera, bool guard_active = true);

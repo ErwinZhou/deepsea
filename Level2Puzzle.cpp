@@ -87,7 +87,7 @@ void Level2Puzzle::setup(UnderwaterPhysics &physics, glm::vec2 const &clam_posit
 }
 
 void Level2Puzzle::decorate(UnderwaterPhysics const &physics, std::mt19937 random, glm::vec2 tunnel_edges,
-	float fish_group_x, glm::vec2 door_center, std::array<StaticBox2D, 3> const &roofs) {
+	glm::vec2 door_center, std::array<StaticBox2D, 3> const &roofs) {
 	constexpr glm::vec2 pipe_spacing(21.0f, 32.0f);
 	constexpr glm::vec2 scrap_spacing(11.0f, 18.0f);
 	constexpr glm::vec2 scrap_sizes(1.8f, 4.0f);
@@ -125,11 +125,10 @@ void Level2Puzzle::decorate(UnderwaterPhysics const &physics, std::mt19937 rando
 		const glm::vec2 top(x, roof_at(x) + 3.5f);
 		const glm::vec2 mouth = top + length * direction;
 
-		// leave room for the cave and fish group
+		// leave room for the cave
 		const float left = std::min(x, mouth.x) - 2.5f;
 		const float right = std::max(x, mouth.x) + 2.5f;
 		if ((left <= tunnel_edges.y && right >= tunnel_edges.x) ||
-			(left <= fish_group_x + 10.0f && right >= fish_group_x - 10.0f) ||
 			(left <= chest_center.x + 11.0f && right >= chest_center.x - 11.0f) ||
 			mouth.y + 1.0f >= roof_at(mouth.x) || left < physics.bounds_min.x || right > physics.bounds_max.x) {
 			continue;

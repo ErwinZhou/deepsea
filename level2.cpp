@@ -37,14 +37,11 @@ static Load<Sound::Sample> worm_sample(LoadTagDefault, []() -> Sound::Sample con
 
 //based on https://en.cppreference.com/w/cpp/numeric/random/uniform_real_distribution,
 //used for:
-//(1) small scary fish random appear seconds interval generation
-//(2) small scary fish group sizes random generation
-//(3) small scary fish group initial positioning
-//(4) decorations random size and random distances in between
-static std::mt19937 mimic_rng{Level2::random_seed};
+//(1) decorations random size and random distances in between
+static std::mt19937 rng{Level2::random_seed};
 
-static float mimic_random_between(float low, float high) {
-	return std::uniform_real_distribution<float>(low, high)(mimic_rng);
+static float random_between(float low, float high) {
+	return std::uniform_real_distribution<float>(low, high)(rng);
 }
 
 //upper center in the asset from the top left corner
@@ -81,6 +78,7 @@ static FlashlightContact flashlight_contact(glm::vec2 const &position, float rad
 	const glm::vec2 closest = glm::clamp(position, part.min, part.max);
 	const glm::vec2 delta = position - closest;
 	const float distance = glm::length(delta);
+
 	if (distance >= radius) {
 		return {};
 	}
@@ -91,24 +89,23 @@ static FlashlightContact flashlight_contact(glm::vec2 const &position, float rad
 	//an overlapping center leaves through the nearest side
 	const glm::vec2 gaps = glm::min(position - part.min, part.max - position);
 	const unsigned axis = gaps.x < gaps.y ? 0 : 1;
+
 	glm::vec2 normal(0.0f);
 	normal[axis] = position[axis] - part.min[axis] < part.max[axis] - position[axis] ? -1.0f : 1.0f;
 	return {closest + normal * gaps[axis], normal, radius + gaps[axis]};
 }
 
-Level2::Level2(SpriteTexture const &normal_texture, float fish_height, float max_swim_speed)
-	: mound_texture(data_path("level2/rock_mound.png")),
-	column_textures{SpriteTexture(data_path("level1/wall1.png")), SpriteTexture(data_path("level1/wall2.png")),
-		SpriteTexture(data_path("level1/wall3.png"))},
-	tunnel_texture(data_path("level2/tunnel.png")), key_texture(data_path("level2/key.png")),
+Level2::Level2(float max_swim_speed)
+	: mound_texture(data_path("level2/rock_mound.png")), 
+	column_textures{SpriteTexture(data_path("level1/wall1.png")), SpriteTexture(data_path("level1/wall2.png")), SpriteTexture(data_path("level1/wall3.png"))},
+
+	tunnel_texture(data_path("level2/tunnel.png")), 
+	key_texture(data_path("level2/key.png")),
 	coral_texture(data_path("coral.png")),
-	flashlight_texture(data_path("level2/flashlight.png")), flashlight_base_texture(data_path("small_rock.png")),
-	worm{SpriteTexture(data_path("level2/worm.png")),
-		Worm::speed_fraction * max_swim_speed, {}, {}, {}},
-	small_fish_texture(normal_texture), small_fish_height(fish_height),
-	small_fish_fast_speed(mimic_speed_multiplier * max_swim_speed),
-	fish_eyes_texture(data_path("level2/small_fish_eyes.png")),
-	fish_group_speed(fish_group_speed_multiplier * max_swim_speed),
+	flashlight_texture(data_path("level2/flashlight.png")), 
+	flashlight_base_texture(data_path("small_rock.png")),
+
+	worm{SpriteTexture(data_path("level2/worm.png")), Worm::speed_fraction * max_swim_speed, {}, {}, {}},
 	door_texture(data_path("level2/door.png")),
 	floor_texture(glm::u8vec4(0, 0, 0, 255)),
 	wheel_mark_texture(glm::u8vec4(255)),
@@ -117,6 +114,7 @@ Level2::Level2(SpriteTexture const &normal_texture, float fish_height, float max
 	for (int stage = 0; stage < 3; ++stage) {
 		column_targets[stage] = Level1::load_target(data_path("level1/wall" + std::to_string(stage + 1) + ".png"));
 	}
+
 	big_rock_target = Level1::load_target(data_path("level1/big_rock3.png"));
 }
 
@@ -129,7 +127,8 @@ float Level2::camera_floor(float x) const {
 float Level2::pit_reveal(glm::vec2 const &position) const {
 	float across = 1.0f - glm::smoothstep(pit_half_width - 4.0f, pit_half_width + 6.0f,
 		std::abs(position.x - pit_center.x));
-	float below = 1.0f - glm::smoothstep(seafloor_y - 6.0f, seafloor_y + 6.0f, position.y);
+	
+		float below = 1.0f - glm::smoothstep(seafloor_y - 6.0f, seafloor_y + 6.0f, position.y);
 	return across * below;
 }
 
@@ -138,26 +137,34 @@ void Level2::setup_octopus_pit(UnderwaterPhysics &physics) {
 		{physics.bounds_min, glm::vec2(pit_center.x - pit_half_width, seafloor_y)},
 		{glm::vec2(pit_center.x + pit_half_width, physics.bounds_min.y), glm::vec2(physics.bounds_max.x, seafloor_y)}
 	}};
+
 	for (StaticBox2D const &part : ground) physics.obstacles.push_back(part);
+	
 	mound_centers = {pit_center + glm::vec2(-22.0f, 3.0f - 0.5f * pit_depth),
 		pit_center + glm::vec2(22.0f, 3.0f - 0.5f * pit_depth)};
 	glm::uvec2 size;
 	std::vector<glm::u8vec4> pixels;
 	load_png(data_path("level2/rock_mound.png"), &size, &pixels, UpperLeftOrigin);
+	
 	const glm::vec2 pixel_size = mound_size / glm::vec2(size);
 	const glm::vec2 clearance = glm::min(glm::vec2(0.04f), 0.25f * pixel_size);
+	
 	//match collisions to the banks in the image
 	for (size_t side = 0; side < mound_centers.size(); ++side) {
 		mound_begin[side] = physics.obstacles.size();
 		glm::vec2 origin = mound_centers[side] - 0.5f * mound_size;
+
 		for (unsigned y = 0; y < size.y; y += 4) {
 			unsigned sample_y = std::min(y + 2, size.y - 1);
 			unsigned start = 0;
 			bool in_run = false;
+
 			for (unsigned x = 0; x <= size.x; ++x) {
 				unsigned sample_x = side == 0 ? size.x - 1 - std::min(x, size.x - 1) : std::min(x, size.x - 1);
 				bool solid = x < size.x && pixels[size_t(sample_y) * size.x + sample_x].a >= 128;
+				
 				if (solid && !in_run) { start = x; in_run = true; }
+				
 				if (!solid && in_run) {
 					physics.obstacles.push_back({
 						origin + pixel_size * glm::vec2(float(start), float(size.y - std::min(y + 4, size.y))) + clearance,
@@ -168,6 +175,7 @@ void Level2::setup_octopus_pit(UnderwaterPhysics &physics) {
 		}
 		mound_end[side] = physics.obstacles.size();
 	}
+
 	ledge_center = pit_center + glm::vec2(-5.0f, -chest_depth - 4.3f);
 	Level1::Target ledge = Level1::load_target(data_path("small_rock.png"));
 	for (glm::vec4 const &part : ledge.parts) {
@@ -179,11 +187,13 @@ void Level2::setup_pit_seal(UnderwaterPhysics &physics) {
 	pit_seal = {pit_center + glm::vec2(0.0f, 5.0f), glm::vec2(3.0f / 0.56f, 30.0f), -glm::half_pi<float>()};
 	pit_obstacle_start = physics.obstacles.size();
 	update_pit_seal_obstacles(physics);
+
 	//place one stone per hit above the painted crack
 	glm::vec2 entry = column_targets[0].entry;
 	glm::vec2 offset = pit_seal.size * glm::vec2(entry.x - 0.5f, 0.5f - entry.y);
 	float co = std::cos(pit_seal.angle), si = std::sin(pit_seal.angle);
 	glm::vec2 crack = pit_seal.center + glm::vec2(co * offset.x - si * offset.y, si * offset.x + co * offset.y);
+	
 	for (int i = 0; i < pit_seal.hits_left; ++i) {
 		Body2D stone;
 		stone.position = crack + glm::vec2(2.0f * (float(i) - 0.5f * float(pit_seal.hits_left - 1)), 3.0f);
@@ -197,7 +207,9 @@ void Level2::update_pit_seal_obstacles(UnderwaterPhysics &physics) const {
 	physics.obstacles.resize(pit_obstacle_start);
 	Seal const &seal = pit_seal;
 	if (seal.hits_left == 0) return;
+
 	Level1::Target const &target = column_targets[3 - seal.hits_left];
+
 	for (glm::vec4 const &part : target.parts) {
 		physics.obstacles.push_back(Level1::world_box(part, seal.center, seal.size, seal.angle));
 	}
@@ -205,25 +217,33 @@ void Level2::update_pit_seal_obstacles(UnderwaterPhysics &physics) const {
 
 void Level2::check_puzzle_hits(UnderwaterPhysics &physics) {
 	for (Body2D &body : physics.bodies) {
+
 		if (!body.active || body.kind != Body2D::Rock || !body.player_spat || glm::length(body.velocity) < 5.0f) continue;
+		
 		Seal &seal = pit_seal;
 		if (seal.hits_left == 0) continue;
+
 		Level1::Target const &target = column_targets[3 - seal.hits_left];
 		float first = std::numeric_limits<float>::infinity();
 		glm::vec2 contact(0.0f);
+
 		for (glm::vec4 const &part : target.parts) {
 			glm::vec2 at;
 			float when = hit_time(body, Level1::world_box(part, seal.center, seal.size, seal.angle),
 				float(UnderwaterPhysics::fixed_step), &at);
 			if (when < first) { first = when; contact = at; }
 		}
+
 		if (!std::isfinite(first)) continue;
 		body.player_spat = false;
+
 		float co = std::cos(seal.angle), si = std::sin(seal.angle);
 		glm::vec2 offset = contact - seal.center;
+
 		glm::vec2 local(co * offset.x + si * offset.y, -si * offset.x + co * offset.y);
 		float tolerance = 1.2f * (body.radius + 1.25f + 0.5f * glm::length(target.texel_size * seal.size));
 		bool cracked = false;
+
 		for (glm::vec2 const &pixel : target.cracks) {
 			if (glm::distance(seal.size * glm::vec2(pixel.x - 0.5f, 0.5f - pixel.y), local) <= tolerance) {
 				cracked = true;
@@ -231,6 +251,7 @@ void Level2::check_puzzle_hits(UnderwaterPhysics &physics) {
 			}
 		}
 		glm::vec2 away = -glm::normalize(body.velocity);
+
 		int count = cracked ? 8 : 2;
 		if (cracked) {
 			body.active = false;
@@ -243,8 +264,9 @@ void Level2::check_puzzle_hits(UnderwaterPhysics &physics) {
 			update_pit_seal_obstacles(physics);
 		}
 		glm::vec2 side(-away.y, away.x);
+
 		for (int c = 0; c < count; ++c) {
-			chips.push_back({contact, away * mimic_random_between(1.0f, 4.0f) + side * mimic_random_between(-3.0f, 3.0f), 0.7f});
+			chips.push_back({contact, away * random_between(1.0f, 4.0f) + side * random_between(-3.0f, 3.0f), 0.7f});
 		}
 		Sound::play_3D(*seal_hit_sound, 0.25f, glm::vec3(contact, 0.0f), 18.0f);
 	}
@@ -253,6 +275,7 @@ void Level2::check_puzzle_hits(UnderwaterPhysics &physics) {
 
 void Level2::draw_pit_seal(DrawSprites const &sprites, glm::mat4 const &world_to_clip) const {
 	Seal const &seal = pit_seal;
+
 	if (seal.hits_left > 0) {
 		SpriteTexture const &texture = column_textures[3 - seal.hits_left];
 		glm::vec2 shake(0.15f * std::sin(seal.shudder * 90.0f) * (seal.shudder / 0.25f), 0.0f);
@@ -266,8 +289,10 @@ void Level2::draw_pit_seal(DrawSprites const &sprites, glm::mat4 const &world_to
 }
 
 void Level2::setup_tunnel(UnderwaterPhysics &physics) {
+	// compute tunnel related attributes
 	tunnel_size = tunnel_width * glm::vec2(1.0f, float(tunnel_texture.pixel_size.y) / float(tunnel_texture.pixel_size.x));
 	const float tunnel_left = physics.bounds_min.x + tunnel_start_fraction * (physics.bounds_max.x - physics.bounds_min.x);
+
 	tunnel_center = glm::vec2(tunnel_left + 0.5f * tunnel_size.x,
 		physics.bounds_max.y - 0.5f * tunnel_size.y);
 	key_position = tunnel_center + glm::vec2((TunnelEndUV.x - 0.5f) * tunnel_size.x - key_left_offset,
@@ -282,6 +307,7 @@ void Level2::setup_tunnel(UnderwaterPhysics &physics) {
 		glm::vec3 const &mount = CoralMounts[i];
 		const float angle = glm::radians(mount.z);
 		const glm::vec2 outward(-std::sin(angle), std::cos(angle));
+
 		corals[i] = {
 			tunnel_center + (glm::vec2(mount.x, 1.0f - mount.y) - 0.5f) * tunnel_size
 				+ outward * (0.5f * coral_size - coral_base_inset),
@@ -297,8 +323,10 @@ void Level2::setup_tunnel(UnderwaterPhysics &physics) {
 	for (size_t i = 0; i < pixels.size(); ++i) {
 		tunnel_alpha[i] = pixels[i].a;
 	}
+
 	const glm::vec2 origin = tunnel_center - 0.5f * tunnel_size;
 	const glm::vec2 pixel_size = tunnel_size / glm::vec2(size);
+
 	//a little clearance keeps the tight bends from catching the fish
 	const glm::vec2 clearance(0.08f);
 	const unsigned columns = (size.x + TunnelCollisionPixels - 1) / TunnelCollisionPixels;
@@ -308,16 +336,21 @@ void Level2::setup_tunnel(UnderwaterPhysics &physics) {
 		const unsigned sample_y = std::min(y + TunnelCollisionPixels / 2, size.y - 1);
 		bool in_run = false;
 		unsigned run_start = 0;
+
 		for (unsigned column = 0; column <= columns; ++column) {
+
 			const unsigned sample_x = std::min(column * TunnelCollisionPixels + TunnelCollisionPixels / 2, size.x - 1);
 			const bool solid = column < columns && pixels[size_t(sample_y) * size.x + sample_x].a >= 128;
+
 			if (solid && !in_run) {
 				run_start = column * TunnelCollisionPixels;
 				in_run = true;
 			} else if (!solid && in_run) {
+
 				//png rows run downward, while the cave's y axis runs upward
 				const unsigned run_end = std::min(column * TunnelCollisionPixels, size.x);
 				const unsigned bottom = std::min(y + TunnelCollisionPixels, size.y);
+				
 				physics.obstacles.push_back(StaticBox2D{
 					origin + pixel_size * glm::vec2(float(run_start), float(size.y - bottom)) + clearance,
 					origin + pixel_size * glm::vec2(float(run_end), float(size.y - y)) - clearance});
@@ -325,6 +358,8 @@ void Level2::setup_tunnel(UnderwaterPhysics &physics) {
 			}
 		}
 	}
+
+
 	if (physics.obstacles.empty()) {
 		throw std::runtime_error("level2/tunnel.png has no solid tunnel walls");
 	}
@@ -482,7 +517,6 @@ std::optional<size_t> Level2::setup(UnderwaterPhysics &physics, Camera2D &camera
 	/**
 	 * Whole Level setup
 	 * (1) Tunnel
-	 * (2) Small scary fish
 	 * 
 	 * TODO:
 	 * (1) Octopus with chest
@@ -523,17 +557,22 @@ std::optional<size_t> Level2::setup(UnderwaterPhysics &physics, Camera2D &camera
 	physics.bounds_max = glm::vec2(0.5f * level_length, 0.5f * corridor_height);
 	physics.obstacles.clear();
 	setup_tunnel(physics);
+	
 	//keep the tunnel's full height, with a lower roof over the open water
 	float tunnel_left = tunnel_center.x - 0.5f * tunnel_size.x;
 	float tunnel_right = tunnel_center.x + 0.5f * tunnel_size.x;
 	float roof = seafloor_y + low_ceiling_height;
 	float door_room_left = physics.bounds_max.x - 40.0f;
+
 	ceiling = {{
 		{glm::vec2(physics.bounds_min.x, roof), glm::vec2(tunnel_left, physics.bounds_max.y)},
 		{glm::vec2(tunnel_right, roof), glm::vec2(door_room_left, physics.bounds_max.y)},
 		{glm::vec2(door_room_left, seafloor_y + 34.0f), physics.bounds_max}
 	}};
+
 	for (StaticBox2D const &part : ceiling) physics.obstacles.push_back(part);
+	
+	
 	setup_flashlight(physics);
 	Body2D key{};
 	key.position = key_position;
@@ -543,67 +582,6 @@ std::optional<size_t> Level2::setup(UnderwaterPhysics &physics, Camera2D &camera
 	key_body = physics.bodies.size();
 	physics.bodies.push_back(key);
 	physics.bodies[player_body].position = glm::vec2(physics.bounds_min.x + entrance_distance, seafloor_y + 10.0f);
-
-	/**
-	 * Small scary fish logic setup
-	 */
-	previous_player_position = physics.bodies[player_body].position;
-	small_fish = SmallScaryFish{}; // initialize to appear only one at a time
-	small_fish.radius = physics.bodies[player_body].radius;
-	//draw one deadline in level seconds, making sure a safe arrival path
-	next_mimic_time = mimic_random_between(mimic_first_delay.x, mimic_first_delay.y);
-	mimic_encounters_finished = false;
-
-	//place seven fish at the shared encounter position
-	const glm::vec2 group_center(
-		physics.bounds_min.x + mimic_end_fraction * (physics.bounds_max.x - physics.bounds_min.x),
-		roof - fish_group_depth_fraction * low_ceiling_height);
-
-	//spaced starting points prevent overlap after random shifts
-	const std::array<glm::vec2, fish_group_count> group_offsets{
-		glm::vec2(-3.5f, 3.5f), glm::vec2(3.5f, 3.5f),
-		glm::vec2(-7.0f, 0.0f), glm::vec2(0.0f, 0.0f), glm::vec2(7.0f, 0.0f),
-		glm::vec2(-3.5f, -3.5f), glm::vec2(3.5f, -3.5f)};
-
-	//give each fish a different size range
-	std::array<float, fish_group_count> group_scales{};
-	const float scale_step = (fish_group_scale_range.y - fish_group_scale_range.x) / float(fish_group_count);
-	for (size_t i = 0; i < group_scales.size(); ++i) {
-		const float low = fish_group_scale_range.x + float(i) * scale_step;
-		const float high = std::min(fish_group_scale_range.y, low + scale_step);
-		group_scales[i] = mimic_random_between(low, high);
-	}
-
-	//randomize which positions get the larger fish
-	std::shuffle(group_scales.begin(), group_scales.end(), mimic_rng);
-
-	//start every fish still and facing right
-	glm::vec2 group_average(0.0f);
-	for (size_t i = 0; i < fish_group.size(); ++i) {
-		fish_group[i] = SmallScaryFish{};
-		fish_group[i].state = SmallScaryFish::State::Dormant;
-		fish_group[i].scale = group_scales[i];
-
-		//grow the collision body with the drawn fish
-		fish_group[i].radius = physics.bodies[player_body].radius * group_scales[i];
-
-		//shift each fish randomly around its starting point
-		fish_group[i].position = group_center + group_offsets[i] + glm::vec2(
-			mimic_random_between(-fish_group_position_offset, fish_group_position_offset),
-			mimic_random_between(-fish_group_position_offset, fish_group_position_offset));
-		group_average += fish_group[i].position;
-	}
-
-	//keep the group centered at its original position
-	group_average /= float(fish_group.size());
-	for (SmallScaryFish &fish : fish_group) {
-		fish.position += group_center - group_average;
-		fish.position.y = glm::clamp(fish.position.y, seafloor_y + fish.radius,
-			roof - fish.radius - 0.2f);
-	}
-
-	fish_group_triggered = false;
-	fish_group_turn_remaining = 0.0f;
 
 	/**
 	 * Clamp with Pearl Puzzle
@@ -625,9 +603,9 @@ std::optional<size_t> Level2::setup(UnderwaterPhysics &physics, Camera2D &camera
 	door_center = glm::vec2(physics.bounds_max.x - door_height * (887.0f - 512.0f) / 2048.0f,
 		seafloor_y + door_height * (2020.0f - 1024.0f) / 2048.0f);
 
-	// reserve the tunnel and school before placing pipes
+	// reserve the tunnel before placing pipes
 	puzzle.decorate(physics, std::mt19937(random_seed),
-		{tunnel_center.x - 0.5f * tunnel_size.x, tunnel_center.x + 0.5f * tunnel_size.x}, group_center.x, door_center, ceiling);
+		{tunnel_center.x - 0.5f * tunnel_size.x, tunnel_center.x + 0.5f * tunnel_size.x}, door_center, ceiling);
 
 	Body2D wheel{};
 	wheel.kind = Body2D::Wheel;
@@ -738,8 +716,7 @@ void Level2::check_tunnel_exit(Body2D const &player, glm::vec2 previous_position
 	}
 }
 
-void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &camera, size_t player_body,
-	glm::vec2 const &player_movement, float player_angle) {
+void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &camera, size_t player_body) {
 	clock += elapsed;
 	shake_left = std::max(0.0f, shake_left - elapsed);
 	for (Flashlight &flashlight : flashlights) {
@@ -751,28 +728,6 @@ void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &c
 	}
 
 	Body2D const &player = physics.bodies[player_body];
-
-	const glm::vec2 player_step = player.position - previous_player_position;
-	previous_player_position = player.position;
-
-	//stop single fish half a screen before they encountered the seven small fish group
-	const float quiet_start = physics.bounds_min.x + mimic_end_fraction * (physics.bounds_max.x - physics.bounds_min.x)
-		- mimic_quiet_screen_fraction * camera.view_size.x;
-	//keep single fish disabled even if the player swims back
-	if (player.position.x >= quiet_start) {
-		mimic_encounters_finished = true;
-	}
-
-	if (mimic_encounters_finished) {
-		//cancel fish that have not appeared, and let visible fish swim away
-		if (small_fish.state == SmallScaryFish::State::Waiting) {
-			small_fish.state = SmallScaryFish::State::Gone;
-		} else if (small_fish.state == SmallScaryFish::State::Arriving || small_fish.state == SmallScaryFish::State::Mimicking) {
-			small_fish.state = SmallScaryFish::State::Fleeing;
-			//clear copied speed so the fish chooses an escape direction
-			small_fish.velocity = glm::vec2(0.0f);
-		}
-	}
 
 	pit_seal.shudder = std::max(0.0f, pit_seal.shudder - elapsed);
 	for (Chip &chip : chips) {
@@ -791,7 +746,6 @@ void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &c
 		}
 	}
 	update_big_fish(elapsed, physics.bodies[player_body], camera);
-	update_fish_group(std::min(elapsed, 0.1f), physics, player_body, player_step);
 
 	if (!finale_started && big_fish.swimming() && player.active
 		&& big_fish.mouth_position().x <= pit_center.x) {
@@ -828,390 +782,6 @@ void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &c
 			if (collapse_sound) collapse_sound->stop(death_fade_time);
 		}
 		death_time += elapsed;
-		//an arriving or copying fish immediately flees when the player dies
-		if (small_fish.state == SmallScaryFish::State::Arriving || small_fish.state == SmallScaryFish::State::Mimicking) {
-			small_fish.state = SmallScaryFish::State::Fleeing;
-			small_fish.velocity = glm::vec2(0.0f);
-		}
-		if (small_fish.state != SmallScaryFish::State::Fleeing) {
-			//only an escaping fish keeps moving after player death
-			return;
-		}
-	}
-
-	//use the same limit as player physics
-	update_small_fish(std::min(elapsed, 0.1f), physics, camera, player, player_step, player_movement, player_angle);
-}
-
-bool Level2::small_fish_path_clear(glm::vec2 const &from, glm::vec2 const &to,
-	UnderwaterPhysics const &physics, float radius) const {
-	//leave room for the fish body at both ends of the path
-	const glm::vec2 low = physics.bounds_min + radius;
-	const glm::vec2 high = physics.bounds_max - radius;
-	for (unsigned axis = 0; axis < 2; ++axis) {
-		if (from[axis] < low[axis] || from[axis] > high[axis] || to[axis] < low[axis] || to[axis] > high[axis]) {
-			return false;
-		}
-	}
-
-	const glm::vec2 delta = to - from;
-	for (StaticBox2D const &box : physics.obstacles) {
-		//enlarge walls by the fish radius before checking its path
-		const glm::vec2 box_min = box.min - radius;
-		const glm::vec2 box_max = box.max + radius;
-
-		float enter = 0.0f;
-		float leave = 1.0f;
-		for (unsigned axis = 0; axis < 2; ++axis) {
-			if (std::abs(delta[axis]) < 0.00001f) {
-				//parallel movement outside this wall cannot hit it
-				if (from[axis] < box_min[axis] || from[axis] > box_max[axis]) {
-					enter = 2.0f; //past the path end at 1, so this wall is missed
-					break;
-				}
-			} else {
-				//find where the path enters and leaves the wall on each axis
-				const float a = (box_min[axis] - from[axis]) / delta[axis];
-				const float b = (box_max[axis] - from[axis]) / delta[axis];
-				enter = std::max(enter, std::min(a, b));
-				leave = std::min(leave, std::max(a, b));
-			}
-		}
-
-		//an overlap means the path hits this wall
-		if (enter <= leave) {
-			return false;
-		}
-	}
-	return true;
-}
-
-void Level2::react_to_suction(glm::vec2 const &mouth, glm::vec2 const &facing, float range, float cone_cos, float any_side) {
-	//only arriving or copying fish need to react to suction
-	if (small_fish.state != SmallScaryFish::State::Arriving && small_fish.state != SmallScaryFish::State::Mimicking) {
-		return;
-	}
-
-	const glm::vec2 offset = small_fish.position - mouth;
-	const float distance = glm::length(offset);
-	//use the same suction range and direction checks as the player
-	if (distance <= range && (glm::dot(offset, facing) >= distance * cone_cos || distance <= any_side)) {
-		small_fish.state = SmallScaryFish::State::Fleeing;
-		small_fish.velocity = glm::vec2(0.0f);
-	}
-}
-
-/**
- * Small Fish update position
- */
-void Level2::update_small_fish(float elapsed, UnderwaterPhysics const &physics, Camera2D const &camera,
-	Body2D const &player, glm::vec2 const &player_step, glm::vec2 const &player_movement, float player_angle) {
-	//avoid division by zero when calculating velocity
-	if (elapsed <= 0.0f) {
-		return;
-	}
-
-	if (small_fish.state == SmallScaryFish::State::Gone) {
-		//wait for the next appearance time while the player is alive and single fish are allowed
-		if (!player.active || mimic_encounters_finished || clock < next_mimic_time) {
-			return;
-		}
-		small_fish.state = SmallScaryFish::State::Waiting;
-	}
-
-	const glm::vec2 size(small_fish_height * float(small_fish_texture.pixel_size.x) / float(small_fish_texture.pixel_size.y),
-		small_fish_height);
-	//half the diagonal covers the sprite at any angle
-	const float sprite_radius = 0.5f * glm::length(size);
-
-	//screen corners in world units, 0.5 converts full width and height to half sizes
-	const glm::vec2 view_min = camera.center - 0.5f * camera.view_size;
-	const glm::vec2 view_max = camera.center + 0.5f * camera.view_size;
-	const glm::vec2 player_facing(std::cos(player_angle), std::sin(player_angle));
-
-	//distance to swim offscreen in the given direction
-	const auto distance_to_edge = [&](glm::vec2 const &position, glm::vec2 const &direction) {
-		float distance = std::numeric_limits<float>::max();
-		for (unsigned axis = 0; axis < 2; ++axis) {
-			//skip direction values too small to divide by
-			if (std::abs(direction[axis]) > 0.00001f) {
-				const float edge = direction[axis] > 0.0f ? view_max[axis] : view_min[axis];
-				//choose the first screen edge reached
-				distance = std::min(distance, (edge - position[axis]) / direction[axis]);
-			}
-		}
-
-		//add body size and extra room beyond the edge
-		return std::max(distance, 0.0f) + sprite_radius + mimic_offscreen_margin;
-	};
-
-	if (small_fish.state == SmallScaryFish::State::Waiting) {
-		if (clock < next_mimic_time) {
-			return;
-		}
-
-		float screen_length = std::numeric_limits<float>::max();
-		//use screen width for sideways swimming and height for vertical swimming
-		for (unsigned axis = 0; axis < 2; ++axis) {
-			if (std::abs(player_facing[axis]) > 0.00001f) {
-				screen_length = std::min(screen_length, camera.view_size[axis] / std::abs(player_facing[axis]));
-			}
-		}
-
-		const glm::vec2 offset = -player_facing * (mimic_screen_fraction * screen_length);
-		const glm::vec2 target = player.position + offset;
-		const glm::vec2 start = player.position - player_facing * distance_to_edge(player.position, -player_facing);
-		//wait until the fish fits onscreen and its arrival path is clear
-		if (target.x - sprite_radius < view_min.x || target.x + sprite_radius > view_max.x
-			|| target.y - sprite_radius < view_min.y || target.y + sprite_radius > view_max.y
-			|| !small_fish_path_clear(start, target, physics, small_fish.radius)) {
-			return;
-		}
-
-		small_fish.state = SmallScaryFish::State::Arriving;
-		small_fish.position = start;
-		small_fish.arrival_offset = offset;
-		small_fish.angle = player_angle;
-		return;
-	}
-
-	//check catch attempts while arriving or copying
-	if (small_fish.state == SmallScaryFish::State::Arriving || small_fish.state == SmallScaryFish::State::Mimicking) {
-		//use the player's previous position because the fish has not moved yet
-		const glm::vec2 to_fish = small_fish.position - (player.position - player_step);
-		const float distance = glm::length(to_fish);
-
-		//input and actual movement must both point toward the fish
-		const bool approaching = glm::dot(player_movement, to_fish) > mimic_approach_cos * distance
-			&& glm::dot(player_step, to_fish) > 0.0f;
-
-		//flee if the player gets close or swims toward the fish
-		if (distance < mimic_approach_distance || approaching) {
-			small_fish.state = SmallScaryFish::State::Fleeing;
-			small_fish.velocity = glm::vec2(0.0f);
-			// TODO: add sound effects once we have the creepy sound
-		} else {
-			//copy actual player movement, including drift
-			glm::vec2 next = small_fish.position + player_step;
-
-			//swim quickly to the following position before copying
-			if (small_fish.state == SmallScaryFish::State::Arriving) {
-				const glm::vec2 delta = player.position + small_fish.arrival_offset - small_fish.position;
-				const float remaining = glm::length(delta);
-				const float travel = small_fish_fast_speed * elapsed;
-				//stop at the target before switching to copying
-				next = remaining <= travel ? player.position + small_fish.arrival_offset
-					: small_fish.position + delta * (travel / remaining);
-				if (remaining <= travel) {
-					small_fish.state = SmallScaryFish::State::Mimicking;
-				}
-			}
-
-			//move only if the path stays inside the cave and avoids walls
-			if (small_fish_path_clear(small_fish.position, next, physics, small_fish.radius)) {
-				small_fish.velocity = (next - small_fish.position) / elapsed;
-				small_fish.position = next;
-				small_fish.angle = player_angle;
-				return;
-			}
-
-			//if copying is blocked, find an escape from the current position
-			small_fish.state = SmallScaryFish::State::Fleeing;
-			small_fish.velocity = glm::vec2(0.0f);
-		}
-	}
-
-	if (small_fish.state == SmallScaryFish::State::Fleeing) {
-		//hide the fish after its whole body leaves the screen
-		if (small_fish.position.x + sprite_radius < view_min.x || small_fish.position.x - sprite_radius > view_max.x
-			|| small_fish.position.y + sprite_radius < view_min.y || small_fish.position.y - sprite_radius > view_max.y) {
-			small_fish.state = SmallScaryFish::State::Gone;
-			small_fish.velocity = glm::vec2(0.0f);
-			if (player.active && !mimic_encounters_finished) {
-				//start the next wait only after this fish leaves the screen
-				next_mimic_time = clock + mimic_random_between(mimic_repeat_delay.x, mimic_repeat_delay.y);
-			}
-			return;
-		}
-
-		//check an exit direction and set escape velocity if the path is clear
-		const auto try_direction = [&](glm::vec2 const &direction) {
-			const glm::vec2 exit = small_fish.position + direction * distance_to_edge(small_fish.position, direction);
-			if (!small_fish_path_clear(small_fish.position, exit, physics, small_fish.radius)) {
-				return false;
-			}
-
-			small_fish.velocity = direction * small_fish_fast_speed;
-			return true;
-		};
-
-		//keep the current escape direction if clear, otherwise find another
-		if (glm::length(small_fish.velocity) < 0.00001f || !try_direction(glm::normalize(small_fish.velocity))) {
-			const glm::vec2 away = small_fish.position - player.position;
-			const float escape_angle = glm::length(away) > 0.00001f ? std::atan2(away.y, away.x) : player_angle + glm::radians(180.0f);
-			small_fish.velocity = glm::vec2(0.0f);
-
-			//try away from the player first, then turn in 45-degree steps
-			for (const float turn : {0.0f, 45.0f, -45.0f, 90.0f, -90.0f, 135.0f, -135.0f, 180.0f}) {
-				const float angle = escape_angle + glm::radians(turn);
-				if (try_direction(glm::vec2(std::cos(angle), std::sin(angle)))) {
-					break;
-				}
-			}
-		}
-
-		if (glm::length(small_fish.velocity) > 0.00001f) {
-			const glm::vec2 direction = glm::normalize(small_fish.velocity);
-			const float travel = std::min(small_fish_fast_speed * elapsed, distance_to_edge(small_fish.position, direction));
-			small_fish.position += direction * travel;
-			small_fish.angle = std::atan2(small_fish.velocity.y, small_fish.velocity.x);
-		}
-	}
-}
-
-void Level2::update_fish_group(float elapsed, UnderwaterPhysics &physics, size_t player_body,
-	glm::vec2 const &player_step) {
-	Body2D &player = physics.bodies[player_body];
-
-	//stop the group when the player dies
-	if (!player.active) {
-		for (SmallScaryFish &fish : fish_group) {
-			fish.velocity = glm::vec2(0.0f);
-		}
-		return;
-	}
-
-	//approaching any fish activates the entire group
-	if (!fish_group_triggered) {
-		for (SmallScaryFish const &fish : fish_group) {
-			if (glm::distance(player.position, fish.position) <= fish_group_trigger_distance) {
-				fish_group_triggered = true;
-				fish_group_turn_remaining = fish_group_turn_time;
-				mimic_encounters_finished = true;
-				break;
-			}
-		}
-
-		if (!fish_group_triggered) {
-			return;
-		}
-
-		for (SmallScaryFish &fish : fish_group) {
-			fish.state = SmallScaryFish::State::Turning;
-		}
-	}
-
-	//turn before moving or changing appearance
-	if (fish_group_turn_remaining > 0.0f) {
-		const float turn_step = std::min(elapsed, fish_group_turn_remaining);
-		const float turn_fraction = turn_step / fish_group_turn_remaining;
-		const float full_turn = glm::radians(360.0f);
-
-		//take the shorter turn toward the player
-		for (SmallScaryFish &fish : fish_group) {
-			const glm::vec2 delta = player.position - fish.position;
-			const float target = glm::length(delta) > 0.00001f ? std::atan2(delta.y, delta.x) : fish.angle;
-			fish.angle = std::remainder(fish.angle + std::remainder(target - fish.angle, full_turn) * turn_fraction, full_turn);
-		}
-
-		//use remaining frame time for chasing
-		fish_group_turn_remaining = std::max(0.0f, fish_group_turn_remaining - turn_step);
-		elapsed -= turn_step;
-
-		if (fish_group_turn_remaining > 0.0f) {
-			return;
-		}
-
-		for (SmallScaryFish &fish : fish_group) {
-			fish.state = SmallScaryFish::State::Chasing;
-		}
-		Sound::play_3D(*bite_sample, 0.22f, glm::vec3(fish_group.front().position, 0.0f), 16.0f);
-	}
-
-	//use the same starting positions for all fish
-	const std::array<SmallScaryFish, fish_group_count> previous_fish = fish_group;
-	const glm::vec2 previous_player = player.position - player_step;
-
-	for (size_t i = 0; i < fish_group.size(); ++i) {
-		SmallScaryFish &fish = fish_group[i];
-
-		if (fish.trapped_time > 0.0f) {
-			fish.trapped_time = std::max(0.0f, fish.trapped_time - elapsed);
-			if (fish.trapped_time == 0.0f) fish.leaving_arm = true;
-			fish.velocity = glm::vec2(0.0f);
-			continue;
-		}
-		//aim toward the player
-		const glm::vec2 to_player = player.position - previous_fish[i].position;
-		glm::vec2 direction = glm::length(to_player) > 0.00001f ? glm::normalize(to_player) : glm::vec2(0.0f);
-
-		//steer away from nearby fish
-		for (size_t j = 0; j < previous_fish.size(); ++j) {
-			if (j == i) {
-				continue;
-			}
-
-			const glm::vec2 away = previous_fish[i].position - previous_fish[j].position;
-			const float distance = glm::length(away);
-
-			//larger fish need more space
-			const float separation_distance = fish_group_separation_distance
-				* (previous_fish[i].scale + previous_fish[j].scale) * 0.5f;
-			if (distance > 0.00001f && distance < separation_distance) {
-				direction += away / distance * (1.0f - distance / separation_distance) * fish_group_separation_weight;
-			}
-		}
-
-		//keep speed fixed while changing direction
-		fish.velocity = glm::length(direction) > 0.00001f ? glm::normalize(direction) * fish_group_speed : glm::vec2(0.0f);
-
-		//keep the whole body inside the cave
-		const glm::vec2 next = glm::clamp(fish.position + fish.velocity * elapsed,
-			physics.bounds_min + fish.radius, physics.bounds_max - fish.radius);
-
-		//slide along a wall when direct movement fails
-		if (small_fish_path_clear(fish.position, next, physics, fish.radius)) {
-			fish.position = next;
-		} else if (small_fish_path_clear(fish.position, glm::vec2(next.x, fish.position.y), physics, fish.radius)) {
-			fish.position.x = next.x;
-		} else if (small_fish_path_clear(fish.position, glm::vec2(fish.position.x, next.y), physics, fish.radius)) {
-			fish.position.y = next.y;
-		}
-
-		//face the direction actually traveled
-		fish.velocity = elapsed > 0.0f ? (fish.position - previous_fish[i].position) / elapsed : glm::vec2(0.0f);
-		if (glm::length(fish.velocity) > 0.00001f) {
-			fish.angle = std::atan2(fish.velocity.y, fish.velocity.x);
-		}
-
-		bool touching_arm = puzzle.touches_arm(fish.position, fish.radius);
-		if (!touching_arm) fish.leaving_arm = false;
-		if (touching_arm && !fish.leaving_arm) {
-			fish.trapped_time = 60.0f;
-			fish.velocity = glm::vec2(0.0f);
-			continue;
-		}
-		//find closest distance during both player and fish movement
-		const glm::vec2 relative_start = previous_fish[i].position - previous_player;
-		const glm::vec2 relative_step = fish.position - player.position - relative_start;
-		const float length_squared = glm::dot(relative_step, relative_step);
-		const float contact_time = length_squared > 0.00000001f
-			? glm::clamp(-glm::dot(relative_start, relative_step) / length_squared, 0.0f, 1.0f) : 0.0f;
-		const glm::vec2 closest = relative_start + contact_time * relative_step;
-		const float contact_radius = fish.radius + player.radius;
-
-		//any fish touching the player causes death
-		if (glm::dot(closest, closest) <= contact_radius * contact_radius) {
-			player.active = false;
-			player.velocity = glm::vec2(0.0f);
-			player.force = glm::vec2(0.0f);
-
-			//stop the remaining fish immediately
-			for (SmallScaryFish &member : fish_group) {
-				member.velocity = glm::vec2(0.0f);
-			}
-			return;
-		}
 	}
 }
 
@@ -1352,7 +922,6 @@ void Level2::draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, Un
 	 * Draw some assets:
 	 * (1) Jellybody
 	 * (2) Tunnel related: flashlight, corals, worms, keys
-	 * (3) Small scary fish
 	 * (4) Doors and pipes
 	 */
 
@@ -1396,20 +965,6 @@ void Level2::draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, Un
 		const float pulse = 1.0f + 0.035f * std::sin(clock * 1.3f);
 		sprites.draw(*jellyfish_texture, world_to_clip, jelly_position(physics.bodies[*jelly_body]), glm::vec2(1.8f * pulse, 2.15f / pulse),
 			0.04f * std::sin(clock * 0.4f), false, glm::u8vec4(175, 185, 190, 165), 0.0f, DrawSprites::Emissive);
-	}
-
-	/**
-	 * Small scary fish
-	 */
-	//keep drawing a fleeing fish even after the player dies
-	if (small_fish.state != SmallScaryFish::State::Waiting && small_fish.state != SmallScaryFish::State::Gone) {
-		draw_fish(sprites, world_to_clip, small_fish, small_fish_texture);
-	}
-
-	//use eyes png nce chasing starts
-	for (SmallScaryFish const &fish : fish_group) {
-		draw_fish(sprites, world_to_clip, fish,
-			fish.state == SmallScaryFish::State::Chasing ? fish_eyes_texture : small_fish_texture);
 	}
 
 	/**
@@ -1471,20 +1026,6 @@ void Level2::draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, Un
 
 }
 
-void Level2::draw_fish(DrawSprites const &sprites, glm::mat4 const &world_to_clip,
-	SmallScaryFish const &fish, SpriteTexture const &texture) const {
-	//apply each fish's saved size
-	const float height = small_fish_height * fish.scale;
-	const glm::vec2 size(height * float(texture.pixel_size.x) / float(texture.pixel_size.y), height);
-
-	//flip leftward fish to keep them upright
-	const bool flip_x = std::abs(fish.angle) > glm::radians(90.0f);
-	const float angle = flip_x ? fish.angle - std::copysign(glm::radians(180.0f), fish.angle) : fish.angle;
-
-	sprites.draw(texture, world_to_clip, fish.position, size, angle, flip_x,
-		glm::u8vec4(255), 0.0f, DrawSprites::Player);
-}
-
 Level2::~Level2() {
 	if (worm_screech) worm_screech->stop();
 	if (ambient) {
@@ -1535,11 +1076,11 @@ void Level2::update_rockfall(float elapsed, UnderwaterPhysics const &physics, Bo
 		const float left = view_left + half;
 		const float right = teeth_x - half - 1.0f;
 		if (right > left) {
-			const float x = mimic_random_between(left, right);
+			const float x = random_between(left, right);
 			FallingRock rock;
 			// start hidden above the ceiling
 			rock.position = glm::vec2(x, ceiling_at(x, physics) + half);
-			rock.angle = mimic_random_between(0.0f, 6.2831853f);
+			rock.angle = random_between(0.0f, 6.2831853f);
 			falling_rocks.push_back(rock);
 		}
 	}
@@ -1556,8 +1097,8 @@ void Level2::update_rockfall(float elapsed, UnderwaterPhysics const &physics, Bo
 				rock.dust_left = 0.12f;
 				const float roof = ceiling_at(rock.position.x, physics);
 				for (int i = 0; i < 3; ++i) {
-					chips.push_back({{rock.position.x + mimic_random_between(-2.0f, 2.0f), roof - 0.3f},
-						{mimic_random_between(-0.4f, 0.4f), -2.0f}, 1.0f});
+					chips.push_back({{rock.position.x + random_between(-2.0f, 2.0f), roof - 0.3f},
+						{random_between(-0.4f, 0.4f), -2.0f}, 1.0f});
 				}
 			}
 			continue;
@@ -1588,7 +1129,7 @@ void Level2::update_rockfall(float elapsed, UnderwaterPhysics const &physics, Bo
 			shake_left = std::max(shake_left, 0.35f);
 			for (int c = 0; c < 10; ++c) {
 				chips.push_back({glm::vec2(rock.position.x, rest_y - rock_rest_height * rock_size),
-					glm::vec2(mimic_random_between(-4.0f, 4.0f), mimic_random_between(1.0f, 4.0f)), 0.7f});
+					glm::vec2(random_between(-4.0f, 4.0f), random_between(1.0f, 4.0f)), 0.7f});
 			}
 			Sound::play_3D(*seal_hit_sound, 0.6f, glm::vec3(rock.position, 0.0f), 30.0f);
 		}
@@ -1782,5 +1323,4 @@ void Level2::resume_checkpoint(UnderwaterPhysics &physics, size_t player_body, C
 
 	// restore the shell, arms, chest and machine
 	puzzle.restore(physics, player, entry, carried_body);
-	previous_player_position = player.position;
 }

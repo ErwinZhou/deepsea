@@ -36,7 +36,7 @@ PlayMode::PlayMode(LevelId start_level, Checkpoint const &entry, std::string con
 		level3->setup(physics, camera, fish_body);
 	} else {
 		assert(level_id == LevelId::Two && "play mode requires a supported level");
-		level2.emplace(fish_texture, fish_height, max_swim_speed);
+		level2.emplace(max_swim_speed);
 		// loose puzzle items come back beside the checkpoint
 		std::optional<Body2D> belly = entry.belly_contents;
 		if (entry.puzzle_flags != 0 && belly && belly->kind != Body2D::Rock && belly->kind != Body2D::Trash) {
@@ -263,7 +263,7 @@ void PlayMode::update(float elapsed) {
 		camera.center.x = std::min(camera.center.x, level2->ending_frame().x);
 	}
 	if (level2) {
-		level2->update(elapsed, physics, camera, fish_body, move, fish_visual_angle);
+		level2->update(elapsed, physics, camera, fish_body);
 
 		if (level2->exit_reached() && transition_time < 0.0f) {
 			transition_time = 0.0f;
@@ -369,9 +369,6 @@ void PlayMode::update_interaction() {
 
 	glm::vec2 mouth = fish.position + facing * mouth_offset;
 	float cone_cos = std::cos(glm::radians(suction_half_angle));
-	if (level2) {
-		level2->react_to_suction(mouth, facing, suction_range, cone_cos, suction_any_side);
-	}
 	float nearest_distance = suction_range;
 	std::optional<size_t> target;
 	// find the closest movable body in the cone in front of the mouth
