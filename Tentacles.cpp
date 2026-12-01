@@ -349,13 +349,14 @@ void Tentacles::draw_backdrop(glm::mat4 const &world_to_clip) const {
 	glUseProgram(0);
 }
 
-void Tentacles::shoot(std::array<glm::vec2, 8> const &from) {
+void Tentacles::shoot(std::array<glm::vec2, 8> const &from, bool already_holding) {
 	for (int i = 0; i < 8; ++i) {
 		roots[i] = from[i];
 	}
 	grip_targets = from;
 	shoot_extend.fill(0.0f);
-	shoot_time = 0.0f;
+	// skip the reach when restoring the mouth checkpoint
+	shoot_time = already_holding ? ShootTime + float(from.size()) * ShootStagger : 0.0f;
 	shooting = true;
 }
 

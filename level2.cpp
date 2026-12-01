@@ -741,29 +741,13 @@ void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &c
 	chips.erase(std::remove_if(chips.begin(), chips.end(), [](Chip const &chip) { return chip.life <= 0.0f; }), chips.end());
 	puzzle.update(elapsed, physics, player_body, camera, pit_seal.hits_left == 0);
 	if (puzzle.machine_running() && big_fish.state == BigFish::Waiting) {
-		//clear the raised bank before the chase reaches the pit
-		for (size_t i = mound_begin[1]; i < mound_end[1]; ++i) {
-			physics.obstacles[i].min.y = std::min(physics.obstacles[i].min.y, seafloor_y);
-			physics.obstacles[i].max.y = std::min(physics.obstacles[i].max.y, seafloor_y);
-		}
+		clear_chase_bank(physics);
 	}
 	update_big_fish(elapsed, physics.bodies[player_body], camera);
 
 	if (!finale_started && big_fish.swimming() && player.active
 		&& big_fish.mouth_position().x <= pit_center.x) {
-		//the octopus catches the jaws above its pit
-		finale_started = true;
-		big_fish.position.x += pit_center.x - big_fish.mouth_position().x;
-		big_fish.hold_open(seafloor_y + 2.0f);
-		puzzle.lose_pearl();
-		stop_chase_sounds();
-
-		//the bases stay hidden deep in the octopus pit
-		std::array<glm::vec2, 8> roots;
-		for (size_t i = 0; i < roots.size(); ++i) {
-			roots[i] = pit_center + glm::vec2(-10.5f + 3.0f * float(i), -pit_depth);
-		}
-		arms.shoot(roots);
+		start_mouth_puzzle(false);
 	}
 
 	if (finale_started) {
@@ -1059,6 +1043,11 @@ void Level2::update_rockfall(float elapsed, UnderwaterPhysics const &physics, Bo
 	//start the collapse timer once all eight arms grip the jaws
 	if (grab_time < 0.0f) {
 		if (!arms.holding_big_fish()) return;
+
+		// save the chase once the arms hold the jaws
+		if (player.active) progress.finish_puzzle(Level2Checkpoint::Mouth);
+
+		// give the player time before rocks start falling
 		grab_time = 0.0f;
 		next_rock_time = rock_delay;
 		Sound::play_3D(*bite_sample, 0.35f, glm::vec3(big_fish.mouth_position(), 0.0f), 35.0f);
@@ -1149,6 +1138,30 @@ void Level2::draw_rockfall(DrawSprites const &sprites, glm::mat4 const &world_to
 		sprites.draw(big_rock_texture, world_to_clip, position, glm::vec2(rock_size), rock.angle, false,
 			glm::u8vec4(255, 255, 255, uint8_t(255.0f * fade)), 0.0f, DrawSprites::Stone);
 	}
+}
+
+void Level2::clear_chase_bank(UnderwaterPhysics &physics) {
+	//clear the raised bank before the chase reaches the pit
+	for (size_t i = mound_begin[1]; i < mound_end[1]; ++i) {
+		physics.obstacles[i].min.y = std::min(physics.obstacles[i].min.y, seafloor_y);
+		physics.obstacles[i].max.y = std::min(physics.obstacles[i].max.y, seafloor_y);
+	}
+}
+
+void Level2::start_mouth_puzzle(bool already_held) {
+	//the octopus catches the jaws above its pit
+	finale_started = true;
+	big_fish.hold_open({pit_center.x, seafloor_y + 2.0f}, already_held);
+	puzzle.lose_pearl();
+	stop_chase_sounds();
+
+	//the bases stay hidden deep in the octopus pit
+	std::array<glm::vec2, 8> roots;
+	for (size_t i = 0; i < roots.size(); ++i) {
+		roots[i] = pit_center + glm::vec2(-10.5f + 3.0f * float(i), -pit_depth);
+	}
+	arms.shoot(roots, already_held);
+	arms.hold_big_fish(finale_arm_targets(), 0.0f);
 }
 
 std::array<glm::vec2, 8> Level2::finale_arm_targets() const {
@@ -1329,4 +1342,11 @@ void Level2::resume_checkpoint(UnderwaterPhysics &physics, size_t player_body, C
 
 	// restore the shell, arms, chest and machine
 	puzzle.restore(physics, player, entry, carried_body);
+
+	// start just outside the teeth above the pit
+	if (entry.checkpoint == Point::Mouth) {
+		clear_chase_bank(physics);
+		start_mouth_puzzle(true);
+		player.position = pit_center + glm::vec2(-8.0f, 6.0f);
+	}
 }

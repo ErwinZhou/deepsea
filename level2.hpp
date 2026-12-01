@@ -262,6 +262,11 @@ private:
 
 	Checkpoint progress{.level = 2};
 
+	/**
+	 * Big fish and its Mouth Puzzle
+	 */
+	void clear_chase_bank(UnderwaterPhysics &physics);
+	void start_mouth_puzzle(bool already_held);
 	bool finale_started = false;
 	std::shared_ptr<Sound::PlayingSample> collapse_sound;
 	bool escaped = false;
@@ -288,7 +293,7 @@ private:
 	std::vector<FallingRock> falling_rocks;
 	float grab_time = -1.0f; // seconds since every arm gripped, negative before that
 	float next_rock_time = 0.0f;
-	static constexpr float rock_delay = 6.0f; //seconds between the grab and the first rock
+	static constexpr float rock_delay = 3.0f; //seconds between the grab and the first rock
 	static constexpr float rock_ramp_time = 6.0f; // rocks reach their fastest rate this long after they start
 	static constexpr glm::vec2 rock_interval{0.9f, 0.35f}; // seconds between rocks, first and fastest
 	static constexpr float rock_fade_time = 3.0f; // seconds a landed rock stays before it's gone

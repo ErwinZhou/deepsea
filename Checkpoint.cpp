@@ -21,7 +21,7 @@
  * (1) `version`: version number
  * (2) `level`: selects the level, either 1 or 2
  * (3) `checkpoint`: selects the spawn within that level, 0 is the entrance
- *     level 2 also uses 1 tunnel, 2 door, 3 clam, 4 octopus, 5 chest and 6 machine
+ *     level 2 also uses 1 tunnel, 2 door, 3 clam, 4 octopus, 5 chest, 6 machine and 7 mouth
  * (4) `belly`: identifies the carried object by its saved item name, or empty
  * (5) `inverse_mass`: the carried body's response to forces
  * (6) `radius`: restores the size of its collision body
@@ -30,7 +30,7 @@
  *     an empty belly stores zero in all four physics columns
  *
  * (9) `puzzle_flags`: completed puzzles in bits 0-5; the open pit seal in bit 6
- *     tunnel = 1, door = 2, clam = 4, octopus = 8, chest = 16, machine = 32
+ *     tunnel = 1, door = 2, clam = 4, octopus = 8, chest = 16, machine = 32, mouth = 128
  *     bitmask idea based on https://www.gamedeveloper.com/programming/bitmask-multi-state-machine
  * (10) `jelly_nearby`: respawn the jellyfish beside the player if it was brought into level 2
  */
@@ -95,7 +95,7 @@ static bool valid_checkpoint(Checkpoint const &checkpoint) {
 		return false;
 	}
 
-	if (point > Point::Machine) {
+	if (point > Point::Mouth) {
 		return false;
 	}
 
@@ -113,8 +113,8 @@ static bool valid_checkpoint(Checkpoint const &checkpoint) {
 		return false;
 	}
 
-	//six puzzle bits and one pit seal bit
-	constexpr unsigned known_flags = 0b111111 | Checkpoint::pit_open;
+	// accept the mouth after the six earlier puzzles
+	constexpr unsigned known_flags = 0b111111 | Checkpoint::pit_open | puzzle_flag(Point::Mouth);
 	if ((flags & ~known_flags) != 0) {
 		return false;
 	}
@@ -146,6 +146,11 @@ static bool valid_checkpoint(Checkpoint const &checkpoint) {
 
 	if (done(Point::Machine) && !done(Point::Chest)) {
 		// the machine needs the keycard from the chest
+		return false;
+	}
+
+	// reaching the mouth finishes the chase
+	if (done(Point::Mouth) && (!done(Point::Machine) || point != Point::Mouth)) {
 		return false;
 	}
 
@@ -245,7 +250,7 @@ std::optional<Checkpoint> load_checkpoint(std::string const &filename) {
 		return reject("unknown level");
 	}
 
-	if (fields[2].size() != 1 || fields[2][0] < '0' || fields[2][0] > '6') {
+	if (fields[2].size() != 1 || fields[2][0] < '0' || fields[2][0] > (fields[0] == "4" ? '7' : '6')) {
 		return reject("unknown checkpoint");
 	}
 
