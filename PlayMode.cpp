@@ -39,7 +39,7 @@ PlayMode::PlayMode(LevelId start_level, Checkpoint const &entry, std::string con
 		level2.emplace(max_swim_speed);
 		// loose puzzle items come back beside the checkpoint
 		std::optional<Body2D> belly = entry.belly_contents;
-		if (entry.puzzle_flags != 0 && belly && belly->kind != Body2D::Rock && belly->kind != Body2D::Trash) {
+		if (entry.puzzle_flags != 0 && belly && belly->kind != Body2D::Trash) {
 			belly.reset();
 		}
 		carried_body = level2->setup(physics, camera, fish_body, belly);
@@ -103,10 +103,13 @@ glm::vec2 PlayMode::camera_bounds_min() const {
 }
 
 std::optional<Body2D> PlayMode::carried_contents() const {
-	if (carried_body) {
-		return physics.bodies[*carried_body];
-	}
-	return std::nullopt;
+	if (!carried_body) return std::nullopt;
+
+	// leave rocks out of level two checkpoints
+	const Body2D &body = physics.bodies[*carried_body];
+	if (level2 && body.kind == Body2D::Rock) return std::nullopt;
+
+	return body;
 }
 
 void PlayMode::clear_input() {

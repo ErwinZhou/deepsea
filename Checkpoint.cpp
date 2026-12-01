@@ -315,6 +315,17 @@ std::optional<Checkpoint> load_checkpoint(std::string const &filename) {
 		return reject("invalid checkpoint data");
 	}
 
+	// drop carried rocks from old pit checkpoints
+	if ((checkpoint.puzzle_flags & Checkpoint::pit_open) && checkpoint.belly_contents &&
+		checkpoint.belly_contents->kind == Body2D::Rock) {
+		checkpoint.belly_contents.reset();
+	}
+
+	// close unfinished pits from older saves
+	if ((checkpoint.puzzle_flags & puzzle_flag(Level2Checkpoint::Octopus)) == 0) {
+		checkpoint.puzzle_flags &= ~Checkpoint::pit_open;
+	}
+
 	return checkpoint;
 }
 

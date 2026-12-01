@@ -199,6 +199,7 @@ void Level2::setup_pit_seal(UnderwaterPhysics &physics) {
 		stone.position = crack + glm::vec2(2.0f * (float(i) - 0.5f * float(pit_seal.hits_left - 1)), 3.0f);
 		stone.radius = 0.45f;
 		stone.current_scale = 0.0f;
+		pit_rocks[i] = physics.bodies.size();
 		physics.bodies.push_back(stone);
 	}
 }
@@ -259,7 +260,6 @@ void Level2::check_puzzle_hits(UnderwaterPhysics &physics) {
 			seal.shudder = 0.25f;
 			if (seal.hits_left == 0) {
 				count = 24;
-				progress.puzzle_flags |= Checkpoint::pit_open;
 			}
 			update_pit_seal_obstacles(physics);
 		}
@@ -270,7 +270,9 @@ void Level2::check_puzzle_hits(UnderwaterPhysics &physics) {
 		}
 		Sound::play_3D(*seal_hit_sound, 0.25f, glm::vec3(contact, 0.0f), 18.0f);
 	}
-	puzzle.check_puzzle_hits(physics, &progress);
+
+	// let the pearl reach the open pit
+	puzzle.check_puzzle_hits(physics, pit_seal.hits_left == 0, &progress);
 }
 
 void Level2::draw_pit_seal(DrawSprites const &sprites, glm::mat4 const &world_to_clip) const {
@@ -1294,11 +1296,15 @@ void Level2::resume_checkpoint(UnderwaterPhysics &physics, size_t player_body, C
 	progress.checkpoint = entry.checkpoint;
 	progress.puzzle_flags = entry.puzzle_flags;
 
-	// reopen the pit before placing the fish
-	if ((progress.puzzle_flags & Checkpoint::pit_open) != 0) {
+	// remove the wall and rocks after the octopus takes the pearl
+	if ((progress.puzzle_flags & puzzle_flag(Point::Octopus)) != 0) {
 		pit_seal.hits_left = 0;
 		update_pit_seal_obstacles(physics);
+		for (size_t rock : pit_rocks) {
+			physics.bodies[rock].active = false;
+		}
 	}
+
 	Body2D &player = physics.bodies[player_body];
 
 	// leave room below the narrow tunnel mouth

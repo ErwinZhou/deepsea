@@ -181,7 +181,7 @@ void Level2Puzzle::draw_decorations(DrawSprites const &sprites, glm::mat4 const 
 	}
 }
 
-void Level2Puzzle::check_puzzle_hits(UnderwaterPhysics &physics, Checkpoint *progress) {
+void Level2Puzzle::check_puzzle_hits(UnderwaterPhysics &physics, bool pit_open, Checkpoint *progress) {
 	auto hits = [](Body2D const &body, StaticBox2D const &target) {
 		if (!body.active || !body.player_spat) return false;
 		glm::vec2 offset = body.position - glm::clamp(body.position, target.min, target.max);
@@ -210,7 +210,8 @@ void Level2Puzzle::check_puzzle_hits(UnderwaterPhysics &physics, Checkpoint *pro
 			progress->finish_puzzle(Level2Checkpoint::Clam);
 		}
 	}
-	const bool pit_open = !progress || (progress->puzzle_flags & Checkpoint::pit_open) != 0;
+
+	// let the octopus grab the pearl
 	if (pit_open && !tentacles_distracted && pearl.active && pearl.player_spat &&
 		tentacles.touches(pearl.position, pearl.radius, clock)) {
 		pearl.active = false;
@@ -220,6 +221,7 @@ void Level2Puzzle::check_puzzle_hits(UnderwaterPhysics &physics, Checkpoint *pro
 		tentacles.distract(held_pearl);
 
 		if (progress) {
+			progress->puzzle_flags |= Checkpoint::pit_open;
 			progress->finish_puzzle(Level2Checkpoint::Octopus);
 		}
 	}

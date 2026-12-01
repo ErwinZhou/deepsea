@@ -22,7 +22,8 @@ struct Level2Puzzle {
 	void decorate(UnderwaterPhysics const &physics, std::mt19937 random, glm::vec2 tunnel_edges,
 		glm::vec2 door_center, std::array<StaticBox2D, 3> const &roofs);
 	void draw_decorations(DrawSprites const &sprites, glm::mat4 const &world_to_clip) const;
-	void check_puzzle_hits(UnderwaterPhysics &physics, Checkpoint *progress = nullptr);
+	void check_puzzle_hits(UnderwaterPhysics &physics, bool pit_open = true, Checkpoint *progress = nullptr);
+	
 	void update(float elapsed, UnderwaterPhysics &physics, size_t player_body, Camera2D const &camera, bool guard_active = true);
 	void restore(UnderwaterPhysics &physics, Body2D &fish, Checkpoint const &entry,
 		std::optional<size_t> carried);

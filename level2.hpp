@@ -97,6 +97,7 @@ private:
 		float shudder = 0.0f;
 	};
 	Seal pit_seal;
+	std::array<size_t, 3> pit_rocks{};
 	SpriteTexture column_textures[3];
 	Level1::Target column_targets[3];
 	size_t pit_obstacle_start = 0;
