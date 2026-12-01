@@ -10,10 +10,12 @@
 //the final passage after escaping the big fish
 struct Level3 {
 	Level3();
-	void setup(UnderwaterPhysics &physics, Camera2D &camera, size_t player_body);
+	std::optional<size_t> setup(UnderwaterPhysics &physics, Camera2D &camera, size_t player_body, 
+		std::optional<Body2D> const &belly_contents);
 	void update(float elapsed, UnderwaterPhysics const &physics, size_t player_body);
-	void prepare_water(Water::Look &look) const;
-	void draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip) const;
+	glm::vec3 prepare_water(Water::Look &look, UnderwaterPhysics const &physics, size_t player_body,
+		std::optional<size_t> carried_body) const;
+	void draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, UnderwaterPhysics const &physics) const;
 	void draw_overlay(DrawSprites const &sprites, glm::mat4 const &world_to_clip,
 		glm::vec2 const &view_center, glm::vec2 const &view_size) const;
 	bool exit_reached() const { return escaped; }
@@ -37,8 +39,15 @@ private:
 
 	SpriteTexture exit_texture;
 	SpriteTexture fade_texture;
+	SpriteTexture heart_wall_texture;
 	StaticBox2D exit_box{};
 	float clock = 0.0f;
 	float end_time = 0.0f; //seconds since reaching the exit
 	bool escaped = false;
+	// Jellyfish stuff copied from level2
+	glm::vec2 jelly_position(Body2D const &jelly) const;
+	static constexpr float jelly_glow = 1.2f;
+	static constexpr float jelly_glow_pulse = 0.12f;
+	std::optional<size_t> jelly_body;
+	std::optional<SpriteTexture> jellyfish_texture;
 };

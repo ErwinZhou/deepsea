@@ -16,4 +16,5 @@ private:
 	SpriteTexture background_texture_1;
 	SpriteTexture cavern_texture;
 	SpriteTexture background_texture_2;
+	SpriteTexture background_texture_3;
 };
