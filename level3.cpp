@@ -21,6 +21,18 @@ static Load<Sound::Sample> rock_hit_sound(LoadTagDefault, []() -> Sound::Sample 
 	return new Sound::Sample(data_path("modified_rock_hit.opus"));
 });
 
+static Load<Sound::Sample> ambient_sound(LoadTagDefault, []() -> Sound::Sample const * {
+	return new Sound::Sample(data_path("ambient_deep.opus"));
+});
+
+static Load<Sound::Sample> presence_sound(LoadTagDefault, []() -> Sound::Sample const * {
+	return new Sound::Sample(data_path("big_fish_presence.opus"));
+});
+
+static Load<Sound::Sample> heartbeat_sound(LoadTagDefault, []() -> Sound::Sample const * {
+	return new Sound::Sample(data_path("fish_heartbeat.opus"));
+});
+
 // ================== Game Constants ================== (copied from leve1.cpp)
 //how thick the walls are, and where the wall art sits across its png, as fractions of the png width
 static constexpr float WallThickness = 3.0f;
@@ -140,6 +152,17 @@ std::optional<size_t> Level3::setup(UnderwaterPhysics &physics, Camera2D &camera
 			jellyfish_texture.emplace(data_path("jellyfish.png"));
 		}
 	}
+	if (!jelly_body) {
+		jelly_body = physics.bodies.size();
+		physics.bodies.push_back({.position = physics.bodies[player_body].position + glm::vec2(0.0f, 2.0f),
+			.radius = 0.5f, .drag = 3.0f, .current_scale = 0.0f, .kind = Body2D::Jelly});
+		jellyfish_texture.emplace(data_path("jellyfish.png"));
+	}
+	ambient = Sound::loop(*ambient_sound, 0.0f);
+	ambient->set_volume(0.45f, fade_in_time);
+	presence = Sound::loop(*presence_sound, 0.0f);
+	presence->set_volume(0.12f, fade_in_time);
+	heartbeat = Sound::loop(*heartbeat_sound, 0.0f);
 	return carried_body;
 }
 
@@ -148,6 +171,9 @@ Level3::~Level3() {
 }
 
 void Level3::stop_sounds(float fade) {
+	if (ambient) ambient->stop(fade);
+	if (presence) presence->stop(fade);
+	if (heartbeat) heartbeat->stop(fade);
 	for (std::shared_ptr<Sound::PlayingSample> const &effect : effects) {
 		effect->stop(fade);
 	}
@@ -247,6 +273,10 @@ void Level3::update_obstacles(UnderwaterPhysics &physics, float elapsed){
 			hit = true;
 			heart_wall.hits_left -= 1;
 			heart_wall.shudder = ShudderTime;
+			if (heartbeat && heart_wall.hits_left == 0) {
+				heartbeat->stop(0.15f);
+				heartbeat.reset();
+			}
 			if (heart_wall.hits_left == 0) {
 				events.wall_broke = true;
 				for (int c = 0; c < BreakChips; ++c) {
@@ -315,9 +345,18 @@ void Level3::update(float elapsed, UnderwaterPhysics const &physics, size_t play
 
 	//touching the exit starts the ending
 	Body2D const &player = physics.bodies[player_body];
+	if (heartbeat) {
+		//follow the player's approach rather than the camera's dead zone
+		glm::vec2 offset = glm::vec2(heart_wall.x, 0.0f) - player.position;
+		float approach = 1.0f - glm::smoothstep(4.0f, 32.0f, glm::length(offset));
+		float volume = glm::mix(0.06f, 0.55f + 0.05f * float(WallHits - heart_wall.hits_left), approach);
+		heartbeat->set_volume(volume * std::min(1.0f, clock / fade_in_time), 0.15f);
+		heartbeat->set_pan(0.25f * glm::clamp(offset.x / 16.0f, -1.0f, 1.0f) * (1.0f - approach), 0.15f);
+	}
 	const glm::vec2 offset = player.position - glm::clamp(player.position, exit_box.min, exit_box.max);
-	if (player.active && glm::dot(offset, offset) <= player.radius * player.radius) {
+	if (player.active && heart_wall.hits_left == 0 && glm::dot(offset, offset) <= player.radius * player.radius) {
 		escaped = true;
+		stop_sounds(fade_out_time);
 	}
 }
 

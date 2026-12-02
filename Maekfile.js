@@ -169,6 +169,7 @@ let copies = [
 	maek.COPY('assets/sound/modified_big_fish_roar_charge.opus', 'dist/modified_big_fish_roar_charge.opus'),
 	maek.COPY('assets/sound/modified_chomp.opus', 'dist/modified_chomp.opus'),
 	maek.COPY('assets/sound/worm_screech.opus', 'dist/worm_screech.opus'),
+	maek.COPY('assets/sound/fish_heartbeat.opus', 'dist/fish_heartbeat.opus'),
 	maek.COPY('assets/sound/modified_rumble.opus', 'dist/modified_rumble.opus'),
 	maek.COPY('assets/sound/modified_rock_hit.opus', 'dist/modified_rock_hit.opus'),
 	maek.COPY('assets/sound/big_fish_presence.opus', 'dist/big_fish_presence.opus'),

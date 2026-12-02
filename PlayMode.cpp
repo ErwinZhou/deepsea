@@ -157,7 +157,8 @@ void PlayMode::update(float elapsed) {
 			std::shared_ptr<Mode> const keep = shared_from_this();
 
 			if (level2) {
-				Mode::set_current(std::make_shared<PlayMode>(LevelId::Three, Checkpoint{.level = 3}, checkpoint_file, display_gain));
+				const Checkpoint entry{.level = 3, .belly_contents = carried_contents()};
+				Mode::set_current(std::make_shared<PlayMode>(LevelId::Three, entry, checkpoint_file, display_gain));
 				return;
 			}
 

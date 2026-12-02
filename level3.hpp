@@ -120,6 +120,9 @@ private:
 	std::optional<SpriteTexture> jellyfish_texture;
 
 	std::vector<std::shared_ptr<Sound::PlayingSample>> effects;
+	std::shared_ptr<Sound::PlayingSample> ambient;
+	std::shared_ptr<Sound::PlayingSample> presence;
+	std::shared_ptr<Sound::PlayingSample> heartbeat;
 	//impact sound settings copied from level1
 	static constexpr float rumble_reach = 15.0f;
 	static constexpr float rock_reach = 10.0f;
