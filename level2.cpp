@@ -297,6 +297,7 @@ void Level2::setup_tunnel(UnderwaterPhysics &physics) {
 
 	tunnel_center = glm::vec2(tunnel_left + 0.5f * tunnel_size.x,
 		physics.bounds_max.y - 0.5f * tunnel_size.y);
+	tunnel_entrance = tunnel_center + (glm::vec2(TunnelEntranceUV.x, 1.0f - TunnelEntranceUV.y) - 0.5f) * tunnel_size;
 	key_position = tunnel_center + glm::vec2((TunnelEndUV.x - 0.5f) * tunnel_size.x - key_left_offset,
 		(0.5f - TunnelEndUV.y) * tunnel_size.y - key_end_inset);
 
@@ -672,8 +673,7 @@ void Level2::update_worm(UnderwaterPhysics &physics, size_t player_body, glm::ve
 	}
 
 	const glm::vec2 previous_head = worm.head; // make its body infinite long
-	const glm::vec2 entrance = tunnel_center + (glm::vec2(TunnelEntranceUV.x, 1.0f - TunnelEntranceUV.y) - 0.5f) * tunnel_size;
-	worm.chase(player.position, entrance, elapsed);
+	worm.chase(player.position, tunnel_entrance, elapsed);
 	if (worm_screech) worm_screech->set_position(glm::vec3(worm.head, 0.0f), elapsed);
 
 	//fit the bite to the oval inside the teeth
@@ -690,7 +690,9 @@ void Level2::update_worm(UnderwaterPhysics &physics, size_t player_body, glm::ve
 	const float length_squared = glm::dot(step, step);
 	const float time = length_squared > 0.0f ? glm::clamp(-glm::dot(start, step) / length_squared, 0.0f, 1.0f) : 0.0f;
 	const glm::vec2 closest = start + time * step;
+
 	if (glm::dot(closest, closest) <= 1.0f) {
+		puzzle.hint_deaths.worm = true; // update status, give hints next time
 		player.active = false;
 		player.velocity = glm::vec2(0.0f);
 		player.force = glm::vec2(0.0f);
@@ -704,16 +706,15 @@ void Level2::check_tunnel_exit(Body2D const &player, glm::vec2 previous_position
 	}
 
 	// the tunnel mouth opens downward at row 541
-	const glm::vec2 entrance = tunnel_center + (glm::vec2(TunnelEntranceUV.x, 1.0f - TunnelEntranceUV.y) - 0.5f) * tunnel_size;
-	if (previous_position.y <= entrance.y || player.position.y > entrance.y) {
+	if (previous_position.y <= tunnel_entrance.y || player.position.y > tunnel_entrance.y) {
 		return;
 	}
 
 	// the opening spans pixels 615 through 660
-	const float fraction = (entrance.y - previous_position.y) / (player.position.y - previous_position.y);
+	const float fraction = (tunnel_entrance.y - previous_position.y) / (player.position.y - previous_position.y);
 	const float crossing_x = glm::mix(previous_position.x, player.position.x, fraction);
 	const float pixel_width = tunnel_size.x / 1180.0f;
-	if (crossing_x >= entrance.x - 22.0f * pixel_width && crossing_x < entrance.x + 24.0f * pixel_width) {
+	if (crossing_x >= tunnel_entrance.x - 22.0f * pixel_width && crossing_x < tunnel_entrance.x + 24.0f * pixel_width) {
 		progress.finish_puzzle(Level2Checkpoint::Tunnel);
 	}
 }
@@ -771,7 +772,7 @@ void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &c
 	}
 
 	// check hints after all dangers have moved
-	puzzle.update_hint(player, pit_bounds(), elapsed);
+	puzzle.update_hint(player, pit_bounds(), tunnel_entrance, tunnel_finished(), elapsed);
 }
 
 bool Level2::restart_requested() const {
@@ -1323,9 +1324,8 @@ void Level2::resume_checkpoint(UnderwaterPhysics &physics, size_t player_body, C
 
 	Body2D &player = physics.bodies[player_body];
 
-	// leave room below the narrow tunnel mouth
-	const glm::vec2 mouth = tunnel_center + (glm::vec2(TunnelEntranceUV.x, 1.0f - TunnelEntranceUV.y) - 0.5f) * tunnel_size;
-	const glm::vec2 tunnel_spawn = mouth - glm::vec2(0.0f, 6.0f);
+	// leave space below the narrow tunnel mouth
+	const glm::vec2 tunnel_spawn = tunnel_entrance - glm::vec2(0.0f, 6.0f);
 	if (tunnel_finished()) {
 		worm.stopped = true;
 	}

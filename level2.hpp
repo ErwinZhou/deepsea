@@ -151,6 +151,7 @@ private:
 	//leave a return route beneath the tunnel
 	static constexpr float tunnel_width = level_length / 3.0f;
 	glm::vec2 tunnel_center{0.0f};
+	glm::vec2 tunnel_entrance{0.0f};
 	glm::vec2 tunnel_size{0.0f};
 	void setup_tunnel(UnderwaterPhysics &physics);
 	SpriteTexture tunnel_texture;

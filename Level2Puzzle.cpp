@@ -558,12 +558,15 @@ void Level2Puzzle::lose_pearl() {
 	tentacles.release_pearl();
 }
 
-void Level2Puzzle::update_hint(Body2D const &fish, StaticBox2D const &pit, float elapsed) {
+void Level2Puzzle::update_hint(Body2D const &fish, StaticBox2D const &pit, glm::vec2 tunnel_entrance,
+	bool tunnel_finished, float elapsed) {
 	const float pit_depth = pit.max.y - pit.min.y;
 	const float quarter_depth = 0.25f * pit_depth; // one quarter below the pit entrance
 	constexpr float hint_depth = 8.0f; // distance below the pit entrance
 	constexpr float clam_radius = 14.0f; // leave room outside the open shell
-	constexpr float read_time = 10.0f; // seconds to read on each visit
+	constexpr float tunnel_radius = 5.0f; // distance from the tunnel opening
+	constexpr float chest_radius = 4.0f; // distance from the middle of the chest
+	constexpr float read_time = 20.0f; // seconds to read on each visit
 	Hint wanted = Hint::None;
 
 	// cover the shaft so either side can see the hint
@@ -577,6 +580,16 @@ void Level2Puzzle::update_hint(Body2D const &fish, StaticBox2D const &pit, float
 			wanted = Hint::Octopus;
 		} else if (hint_deaths.clam && !clam_wedged && glm::distance(fish.position, clam_center) <= clam_radius) {
 			wanted = Hint::Clam;
+		}
+
+		// remind the fish about the dark tunnel
+		if (!tunnel_finished && hint_deaths.worm && glm::distance(fish.position, tunnel_entrance) <= tunnel_radius) {
+			wanted = Hint::Tunnel;
+		}
+
+		// look for the key after distracting the octopus
+		if (!tunnel_finished && tentacles_distracted && !chest_open && glm::distance(fish.position, chest_center) <= chest_radius) {
+			wanted = Hint::Chest;
 		}
 	}
 

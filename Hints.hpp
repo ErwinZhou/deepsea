@@ -45,7 +45,7 @@
 /**
  * Puzzle Hints
  */
-enum class Hint { None, HangingRock, LastWall, Octopus, Clam };
+enum class Hint { None, HangingRock, LastWall, Octopus, Clam, Tunnel, Chest };
 
 inline constexpr char const *hint_text[] = {
 	"",
@@ -54,7 +54,9 @@ inline constexpr char const *hint_text[] = {
 
 	// level two
 	"Maybe I need to find a way to distract it...",
-	"What if I could keep the clam open..."
+	"What if I could keep the clam open...",
+	"This tunnel is too dark inside...I should use the lights.",
+	"I need a key to open it..."
 };
 
 void draw_centered_hint(glm::mat4 const &world_to_clip, float view_x, float half_width,

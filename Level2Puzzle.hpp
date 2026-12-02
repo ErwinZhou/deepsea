@@ -47,8 +47,11 @@ struct Level2Puzzle {
 	struct HintDeaths {
 		bool octopus = false;
 		bool clam = false;
-	} hint_deaths;
-	void update_hint(Body2D const &fish, StaticBox2D const &pit, float elapsed);
+		bool worm = false;
+	} hint_deaths; // because the hints show up after the first death, so we track the reason
+
+	void update_hint(Body2D const &fish, StaticBox2D const &pit, glm::vec2 tunnel_entrance,
+		bool tunnel_finished, float elapsed);
 	Hint visible_hint() const { return hint_seconds_left > 0.0f ? nearby_hint : Hint::None; }
 
 private:
