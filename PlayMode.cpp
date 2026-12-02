@@ -200,6 +200,8 @@ void PlayMode::update(float elapsed) {
 		update_interaction();
 		if (level1) {
 			hit_stop = std::max(hit_stop, level1->before_physics(physics, float(UnderwaterPhysics::fixed_step)));
+		} else if (level3){
+			hit_stop = std::max(hit_stop, level3->before_physics(physics, float(UnderwaterPhysics::fixed_step)));
 		}
 		auto &fish = physics.bodies[fish_body];
 		glm::vec2 swim_thrust = move * swim_force;
@@ -474,7 +476,7 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 	} else if (test_level) {
 		test_level->prepare_water(water_look);
 	} else if (level3) {
-		level3->prepare_water(water_look, physics, fish_body, carried_body);
+		jelly_light = level3->prepare_water(water_look, physics, fish_body, carried_body);
 	} else {
 		jelly_light = level2->prepare_water(water_look, physics, fish_body, carried_body);
 	}
