@@ -661,6 +661,15 @@ void Level1::after_physics(UnderwaterPhysics &physics, Camera2D const &camera, s
 		if (hint_amount <= 0.0f) shown_hint = wanted;
 	}
 
+	// start the timer when a puzzle comes within the distance
+	Hint nearby = nearby_puzzle_hint(player);
+	if (nearby != nearby_hint) {
+		nearby_hint = nearby;
+		hint_seconds_left = nearby == Hint::None ? 0.0f : puzzle_hint_duration;
+	} else if (!shown_hint) {
+		hint_seconds_left = std::max(0.0f, hint_seconds_left - elapsed);
+	}
+
 	if (!physics.bodies[fish_body].active) end_time += elapsed;
 }
 
@@ -693,6 +702,25 @@ char const *Level1::wanted_hint(UnderwaterPhysics const &physics, std::optional<
 		if (i != fish_body && body.active && glm::length(body.position - fish.position) < suck_hint_range) return "Hold Space to suck";
 	}
 	return nullptr;
+}
+
+Hint Level1::nearby_puzzle_hint(Body2D const &fish) const {
+	// hide both hints once the hanging rock is hit
+	if (!fish.active || escaped || hanging_rock.hits_left != HangingHits || last_wall.hits_left == 0) {
+		return Hint::None;
+	}
+
+	// look for another stone near the last crack
+	if (last_wall.hits_left == 1 && glm::distance(fish.position, wall_crack_position(last_wall)) <= wall_hint_radius) {
+		return Hint::LastWall;
+	}
+
+	// notice the cracks near the hanging rock
+	if (glm::distance(fish.position, hanging_rock.center) <= hanging_hint_radius) {
+		return Hint::HangingRock;
+	}
+
+	return Hint::None;
 }
 
 float Level1::warning_amount() const {
@@ -786,10 +814,13 @@ void Level1::draw_overlay(DrawSprites const &sprites, glm::mat4 const &world_to_
 	}
 
 	//center text on the requested position
-	auto draw_centered_text = [&](char const *text, glm::vec2 const &center, float text_height, glm::u8vec4 const &color) {
+	auto draw_centered_text = [&](std::string const &text, glm::vec2 center, float text_height, glm::u8vec4 const &color) {
 		DrawLines lines(world_to_clip);
 		glm::vec3 text_end;
 		lines.draw_text(text, glm::vec3(0.0f), glm::vec3(text_height, 0.0f, 0.0f), glm::vec3(0.0f, text_height, 0.0f), color, &text_end);
+		// keep each line inside the camera view
+		float room = std::max(0.0f, half_view.x - 0.5f * text_end.x - text_height);
+		center.x = std::clamp(center.x, view_center.x - room, view_center.x + room);
 		glm::vec3 shift = glm::vec3(center - 0.5f * glm::vec2(text_end.x, text_height), 0.0f);
 		for (DrawLines::Vertex &vertex : lines.attribs) vertex.Position += shift;
 	};
@@ -803,5 +834,33 @@ void Level1::draw_overlay(DrawSprites const &sprites, glm::mat4 const &world_to_
 		float y = above + hint_height < view_center.y + half_view.y && !jelly_in_way ? above : fish.position.y - hint_above_fish;
 		float x = std::clamp(fish.position.x, view_center.x - half_view.x + view_margin, view_center.x + half_view.x - view_margin);
 		draw_centered_text(shown_hint, glm::vec2(x, y), hint_height, glm::u8vec4(0xc8, 0xd2, 0xd6, uint8_t(255.0f * hint_amount)));
+	}
+
+	// leave some distance for the prompts
+	if (shown_hint || hint_seconds_left <= 0.0f) return;
+
+	// wrap the fish's words at spaces
+	constexpr size_t line_length = 28; // most letters on one line
+	std::string words = hint_text[static_cast<size_t>(nearby_hint)];
+	std::vector<std::string> rows;
+
+	while (words.size() > line_length) {
+		size_t space = words.rfind(' ', line_length);
+		if (space == std::string::npos) break;
+		rows.push_back(words.substr(0, space));
+		words.erase(0, space + 1);
+	}
+	rows.push_back(words);
+
+	// place the lines below the fish
+	constexpr float text_height = 0.46f; // fit two lines below the final crack
+	constexpr float line_spacing = 2.0f * text_height; // leave room below each line
+	float bottom = view_center.y - half_view.y + hint_height;
+
+	float y = std::max(fish.position.y - hint_above_fish, bottom + float(rows.size() - 1) * line_spacing);
+	
+	for (std::string const &row : rows) {
+		draw_centered_text(row, {fish.position.x, y}, text_height, glm::u8vec4(0xc8, 0xd2, 0xd6, 255));
+		y -= line_spacing;
 	}
 }

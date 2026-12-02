@@ -8,7 +8,7 @@
  * 
  * Two types: "closer-based" ones and "trigger-based" ones. The first one normally involve danger 
  * and it appearsa after the player is killed for the first time by that puzzle and trying to get close again.
- * It appear for 5 seconds within a close range of that puzzle. The other one normally hangs there until the player dies
+ * It appear for 10 seconds within a close range of that puzzle. The other one normally hangs there until the player dies
  * or it solves the puzzle.
  * 
  * Here are some examples:
@@ -38,3 +38,14 @@
  *     - Hint for going through the big fish's mouth
  * 
  */
+
+/**
+ * Level 1 Puzzle Hints
+ */
+enum class Hint { None, HangingRock, LastWall };
+
+inline constexpr char const *hint_text[] = {
+	"",
+	"I am wondering what will happen if hit those cracks...",
+	"One short. But I did not see any left..."
+};
