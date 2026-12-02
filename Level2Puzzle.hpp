@@ -1,5 +1,6 @@
 #pragma once
 #include "Camera2D.hpp"
+#include "Hints.hpp"
 #include "Checkpoint.hpp"
 #include "DrawSprites.hpp"
 #include "Tentacles.hpp"
@@ -40,7 +41,21 @@ struct Level2Puzzle {
 	//release the pearl when the arms leave the chest
 	void lose_pearl();
 
+	/**
+	 * Level 2 Puzzle Hints
+	 */
+	struct HintDeaths {
+		bool octopus = false;
+		bool clam = false;
+	} hint_deaths;
+	void update_hint(Body2D const &fish, StaticBox2D const &pit, float elapsed);
+	Hint visible_hint() const { return hint_seconds_left > 0.0f ? nearby_hint : Hint::None; }
+
 private:
+	Hint nearby_hint = Hint::None;
+	float hint_seconds_left = 0.0f; // time left to read this hint
+
+
 	void drop_nearby_trash(UnderwaterPhysics &physics, glm::vec2 fish_position);
 
 	static constexpr float death_hold_time = 0.7f;

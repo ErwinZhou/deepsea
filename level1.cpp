@@ -2,7 +2,6 @@
 
 #include "data_path.hpp"
 #include "load_save_png.hpp"
-#include "DrawLines.hpp"
 #include "Load.hpp"
 
 #include <cassert>
@@ -813,54 +812,23 @@ void Level1::draw_overlay(DrawSprites const &sprites, glm::mat4 const &world_to_
 		}
 	}
 
-	//center text on the requested position
-	auto draw_centered_text = [&](std::string const &text, glm::vec2 center, float text_height, glm::u8vec4 const &color) {
-		DrawLines lines(world_to_clip);
-		glm::vec3 text_end;
-		lines.draw_text(text, glm::vec3(0.0f), glm::vec3(text_height, 0.0f, 0.0f), glm::vec3(0.0f, text_height, 0.0f), color, &text_end);
-		// keep each line inside the camera view
-		float room = std::max(0.0f, half_view.x - 0.5f * text_end.x - text_height);
-		center.x = std::clamp(center.x, view_center.x - room, view_center.x + room);
-		glm::vec3 shift = glm::vec3(center - 0.5f * glm::vec2(text_end.x, text_height), 0.0f);
-		for (DrawLines::Vertex &vertex : lines.attribs) vertex.Position += shift;
-	};
 
 	if (shown_hint && hint_amount > 0.0f) { //over the small fish, or under it if the ceiling or the jellyfish is in the way
 		constexpr float view_margin = 5.0f;
 		constexpr glm::vec2 jelly_clearance = glm::vec2(5.5f, 2.0f);
 		float above = fish.position.y + hint_above_fish;
+		
 		glm::vec2 to_jelly = glm::abs(jelly_position(physics) - glm::vec2(fish.position.x, above));
 		bool jelly_in_way = physics.bodies[jelly_body].active && to_jelly.x < jelly_clearance.x && to_jelly.y < jelly_clearance.y;
+
 		float y = above + hint_height < view_center.y + half_view.y && !jelly_in_way ? above : fish.position.y - hint_above_fish;
 		float x = std::clamp(fish.position.x, view_center.x - half_view.x + view_margin, view_center.x + half_view.x - view_margin);
-		draw_centered_text(shown_hint, glm::vec2(x, y), hint_height, glm::u8vec4(0xc8, 0xd2, 0xd6, uint8_t(255.0f * hint_amount)));
+
+		draw_centered_hint(world_to_clip, view_center.x, half_view.x, shown_hint, glm::vec2(x, y), hint_height, glm::u8vec4(0xc8, 0xd2, 0xd6, uint8_t(255.0f * hint_amount)));
 	}
 
 	// leave some distance for the prompts
 	if (shown_hint || hint_seconds_left <= 0.0f) return;
 
-	// wrap the fish's words at spaces
-	constexpr size_t line_length = 28; // most letters on one line
-	std::string words = hint_text[static_cast<size_t>(nearby_hint)];
-	std::vector<std::string> rows;
-
-	while (words.size() > line_length) {
-		size_t space = words.rfind(' ', line_length);
-		if (space == std::string::npos) break;
-		rows.push_back(words.substr(0, space));
-		words.erase(0, space + 1);
-	}
-	rows.push_back(words);
-
-	// place the lines below the fish
-	constexpr float text_height = 0.46f; // fit two lines below the final crack
-	constexpr float line_spacing = 2.0f * text_height; // leave room below each line
-	float bottom = view_center.y - half_view.y + hint_height;
-
-	float y = std::max(fish.position.y - hint_above_fish, bottom + float(rows.size() - 1) * line_spacing);
-	
-	for (std::string const &row : rows) {
-		draw_centered_text(row, {fish.position.x, y}, text_height, glm::u8vec4(0xc8, 0xd2, 0xd6, 255));
-		y -= line_spacing;
-	}
+	draw_puzzle_hint(nearby_hint, world_to_clip, fish.position, view_center, view_size);
 }

@@ -769,6 +769,9 @@ void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &c
 		}
 		death_time += elapsed;
 	}
+
+	// check hints after all dangers have moved
+	puzzle.update_hint(player, pit_bounds(), elapsed);
 }
 
 bool Level2::restart_requested() const {

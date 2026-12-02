@@ -1,5 +1,8 @@
 #pragma once
 
+#include <glm/glm.hpp>
+#include <string>
+
 /**
  * Hints System
  * Providing hints as the form of fish kirby talking and floating text
@@ -40,12 +43,21 @@
  */
 
 /**
- * Level 1 Puzzle Hints
+ * Puzzle Hints
  */
-enum class Hint { None, HangingRock, LastWall };
+enum class Hint { None, HangingRock, LastWall, Octopus, Clam };
 
 inline constexpr char const *hint_text[] = {
 	"",
 	"I am wondering what will happen if hit those cracks...",
-	"One short. But I did not see any left..."
+	"One short. But I did not see any left...",
+
+	// level two
+	"Maybe I need to find a way to distract it...",
+	"What if I could keep the clam open..."
 };
+
+void draw_centered_hint(glm::mat4 const &world_to_clip, float view_x, float half_width,
+	std::string const &text, glm::vec2 center, float text_height, glm::u8vec4 const &color);
+void draw_puzzle_hint(Hint hint, glm::mat4 const &world_to_clip, glm::vec2 fish,
+	glm::vec2 view_center, glm::vec2 view_size);

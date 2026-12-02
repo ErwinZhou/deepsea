@@ -347,6 +347,9 @@ void PlayMode::update(float elapsed) {
 		const std::shared_ptr<PlayMode> next = std::make_shared<PlayMode>(level_id, checkpoint, checkpoint_file,
 			display_gain, developer_mode);
 
+		// remember what caught the fish last time
+		if (level2) next->level2->remember_hint_deaths(*level2);
+
 		// keep an unfinished save across a death
 		next->pending_save = pending_save;
 		next->save_retry_remaining = save_retry_remaining;
@@ -546,7 +549,11 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 
 	if (level1) {
 		level1->draw_overlay(sprites, world_to_clip, physics, view_center, render_view);
+	} else if (level2 && level2->visible_hint() != Hint::None) {
+		// show hints if there is one needed
+		draw_puzzle_hint(level2->visible_hint(), world_to_clip, fish.position, view_center, render_view);
 	}
+
 	float fade = 0.0f;
 	if (transition_time >= 0.0f) {
 		fade = transition_time / transition_fade_time;

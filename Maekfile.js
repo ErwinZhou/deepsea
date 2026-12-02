@@ -199,6 +199,7 @@ const game_names = [
 	maek.CPP('level3.cpp'),
 	maek.CPP('TestLevel.cpp'),
 	maek.CPP('Level2Puzzle.cpp'),
+	maek.CPP('Hints.cpp'),
 	maek.CPP('Tentacles.cpp'),
 	maek.CPP('CaveBackground.cpp'),
 	maek.CPP('Water.cpp'),

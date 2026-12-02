@@ -265,7 +265,11 @@ void Level2Puzzle::update(float elapsed, UnderwaterPhysics &physics, size_t play
 		if (clam_time < 0.0f && fish.active && in_mouth) clam_time = 0.0f;
 		if (clam_time >= 0.0f) {
 			clam_time += elapsed;
-			if (clam_time >= ClamWarningTime && in_mouth) fish.active = false;
+			if (clam_time >= ClamWarningTime && in_mouth && fish.active) {
+				fish.active = false;
+				hint_deaths.clam = true; // show hints for clam on rebirty
+			}
+
 			if (clam_time > ClamWarningTime + ClamClosedTime) clam_time = -1.0f;
 		}
 	}
@@ -277,6 +281,8 @@ void Level2Puzzle::update(float elapsed, UnderwaterPhysics &physics, size_t play
 	if (!tentacles_departed) {
 		tentacles.update(elapsed, fish.position, fish.active && !chest_open && in_view && guard_active);
 		tentacles.push_fish(fish, clock);
+
+		if (tentacles.holding_fish()) hint_deaths.octopus = true; // remembered being killed by octopus so show hints next time
 	}
 	if (!fish.active && death_time == 0.0f) {
 		Sound::play_3D(*capture_sound, 0.3f, glm::vec3(fish.position, 0.0f), 18.0f);
@@ -550,4 +556,35 @@ void Level2Puzzle::lose_pearl() {
 	tentacles_distracted = false;
 	tentacles_departed = true;
 	tentacles.release_pearl();
+}
+
+void Level2Puzzle::update_hint(Body2D const &fish, StaticBox2D const &pit, float elapsed) {
+	const float pit_depth = pit.max.y - pit.min.y;
+	const float quarter_depth = 0.25f * pit_depth; // one quarter below the pit entrance
+	constexpr float hint_depth = 8.0f; // distance below the pit entrance
+	constexpr float clam_radius = 14.0f; // leave room outside the open shell
+	constexpr float read_time = 10.0f; // seconds to read on each visit
+	Hint wanted = Hint::None;
+
+	// cover the shaft so either side can see the hint
+	const float depth = pit.max.y - fish.position.y;
+	const bool near_octopus = fish.position.x >= pit.min.x && fish.position.x <= pit.max.x &&
+		depth >= hint_depth && depth <= quarter_depth + 5.0f; // stay visible just past the quarter mark
+
+	// remember the danger on the next visit
+	if (fish.active) {
+		if (hint_deaths.octopus && !tentacles_distracted && !tentacles_departed && near_octopus) {
+			wanted = Hint::Octopus;
+		} else if (hint_deaths.clam && !clam_wedged && glm::distance(fish.position, clam_center) <= clam_radius) {
+			wanted = Hint::Clam;
+		}
+	}
+
+	// show the hint once each visit
+	if (wanted != nearby_hint) {
+		nearby_hint = wanted;
+		hint_seconds_left = wanted == Hint::None ? 0.0f : read_time;
+	} else {
+		hint_seconds_left = std::max(0.0f, hint_seconds_left - elapsed);
+	}
 }

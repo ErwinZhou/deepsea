@@ -70,6 +70,10 @@ struct Level2 {
 	// for arrival of worm, could be reused for big fish and final combat
 	glm::vec2 arrival_shake() const;
 
+	// hints system
+	Hint visible_hint() const { return puzzle.visible_hint(); }
+	void remember_hint_deaths(Level2 const &previous) { puzzle.hint_deaths = previous.puzzle.hint_deaths; }
+
 private:
 	//width and height of the swimming area
 	static constexpr float level_length = 320.0f;
