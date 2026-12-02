@@ -529,16 +529,19 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 		}
 	}
 	auto const &fish = physics.bodies[fish_body];
+
 	// the fish png faces right, so flip it when swimming left
 	const bool flip_x = std::abs(fish_visual_angle) > glm::radians(90.0f);
 	const float angle = flip_x ? fish_visual_angle - std::copysign(glm::radians(180.0f), fish_visual_angle) : fish_visual_angle;
 	SpriteTexture const &current_fish_texture = (carried_body && physics.bodies[*carried_body].kind == Body2D::Jelly) ? fat_glow_texture : state == FishState::Fat ? fat_texture
 		: state == FishState::Kirby ? kirby_texture : fish_texture;
 	glm::vec2 fish_size = sprite_size(current_fish_texture, fish_height);
+
 	if (fish.active || (test_level && test_level->show_dead_fish()) || (level2 && level2->show_dead_fish())) {
 		sprites.draw(current_fish_texture, world_to_clip, fish.position, fish_size, angle, flip_x,
 			glm::u8vec4(255), 0.0f, DrawSprites::Player);
 	}
+	
 	if (level2) level2->draw_grip(world_to_clip);
 	if (level1) {
 		level1->draw_foreground(sprites, world_to_clip);
@@ -563,8 +566,8 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 		fade = test_level->fade_amount();
 	}
 	if (level2 && level2->ending_started() && fish.active) {
-		float distance = glm::distance(fish.position, level2->ending_exit());
-		float white = 0.8f * (1.0f - glm::smoothstep(0.0f, 14.0f, distance));
+		float white = level2->exit_light(fish.position);
+
 		if (level2->exit_reached()) white = glm::mix(0.8f, 1.0f, std::clamp(fade, 0.0f, 1.0f));
 		level2->draw_exit_fade(sprites, world_to_clip, view_center, render_view, white);
 	} else {

@@ -71,7 +71,12 @@ struct Level2 {
 	glm::vec2 arrival_shake() const;
 
 	// hints system
-	Hint visible_hint() const { return puzzle.visible_hint(); }
+	Hint visible_hint() const {
+		if (finale_started) return mouth_hint == MouthHint::Showing ? Hint::Mouth : Hint::None;
+		return puzzle.visible_hint();
+	}
+
+	float exit_light(glm::vec2 position) const;
 	void remember_hint_deaths(Level2 const &previous) { puzzle.hint_deaths = previous.puzzle.hint_deaths; }
 
 private:
@@ -272,6 +277,8 @@ private:
 	 */
 	void clear_chase_bank(UnderwaterPhysics &physics);
 	void start_mouth_puzzle(bool already_held);
+	enum class MouthHint { Waiting, Showing, Finished };
+	MouthHint mouth_hint = MouthHint::Waiting;
 	bool finale_started = false;
 	std::shared_ptr<Sound::PlayingSample> collapse_sound;
 	bool escaped = false;

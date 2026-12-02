@@ -754,11 +754,15 @@ void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &c
 	if (finale_started) {
 		arms.hold_big_fish(finale_arm_targets(), elapsed);
 		update_rockfall(elapsed, physics, physics.bodies[player_body], camera);
+
 		if (player.active && !escaped && arms.holding_big_fish() && player.position.x >= ending_exit().x && big_fish.in_mouth(player.position)) {
 			escaped = true;
 			if (ambient) ambient->set_volume(0.0f, death_fade_time);
 			if (collapse_sound) collapse_sound->stop(death_fade_time);
 		}
+
+		// hide the hint for the rest of this attempt
+		if (!player.active || escaped || exit_light(player.position) > 0.0f) mouth_hint = MouthHint::Finished;
 	}
 
 	if (!player.active) {
@@ -773,6 +777,11 @@ void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &c
 
 	// check hints after all dangers have moved
 	puzzle.update_hint(player, pit_bounds(), tunnel_entrance, tunnel_finished(), elapsed);
+}
+
+float Level2::exit_light(glm::vec2 position) const {
+	constexpr float light_radius = 14.0f; // distance where the exit starts turning white
+	return 0.8f * (1.0f - glm::smoothstep(0.0f, light_radius, glm::distance(position, ending_exit())));
 }
 
 bool Level2::restart_requested() const {
@@ -1098,6 +1107,9 @@ void Level2::update_rockfall(float elapsed, UnderwaterPhysics const &physics, Bo
 			}
 			continue;
 		}
+		// show the hint when the first rock falls
+		if (mouth_hint == MouthHint::Waiting) mouth_hint = MouthHint::Showing;
+
 		// same fall as level 1's hanging rock, straight down
 		rock.velocity += rock_gravity * elapsed;
 		rock.position.y -= rock.velocity * elapsed;
