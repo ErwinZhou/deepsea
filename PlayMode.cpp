@@ -33,7 +33,10 @@ PlayMode::PlayMode(LevelId start_level, Checkpoint const &entry, std::string con
 		test_level->setup(physics, camera, fish_body);
 	} else if (level_id == LevelId::Three) {
 		level3.emplace();
-		level3->setup(physics, camera, fish_body);
+		std::optional<Body2D> belly = entry.belly_contents;
+		carried_body = level3->setup(physics, camera, fish_body, belly);
+		if (carried_body) state = FishState::Fat;
+		
 	} else {
 		assert(level_id == LevelId::Two && "play mode requires a supported level");
 		level2.emplace(max_swim_speed);
@@ -161,7 +164,8 @@ void PlayMode::update(float elapsed) {
 			std::shared_ptr<Mode> const keep = shared_from_this();
 
 			if (level2) {
-				Mode::set_current(std::make_shared<PlayMode>(LevelId::Three, Checkpoint{.level = 3}, checkpoint_file, display_gain));
+				const Checkpoint entry{.level = 3, .belly_contents = carried_contents()};
+				Mode::set_current(std::make_shared<PlayMode>(LevelId::Three, entry, checkpoint_file, display_gain));
 				return;
 			}
 
@@ -204,6 +208,8 @@ void PlayMode::update(float elapsed) {
 		update_interaction();
 		if (level1) {
 			hit_stop = std::max(hit_stop, level1->before_physics(physics, float(UnderwaterPhysics::fixed_step)));
+		} else if (level3){
+			hit_stop = std::max(hit_stop, level3->before_physics(physics, float(UnderwaterPhysics::fixed_step)));
 		}
 		auto &fish = physics.bodies[fish_body];
 		glm::vec2 swim_thrust = move * swim_force;
@@ -485,7 +491,7 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 	} else if (test_level) {
 		test_level->prepare_water(water_look);
 	} else if (level3) {
-		level3->prepare_water(water_look);
+		jelly_light = level3->prepare_water(water_look, physics, fish_body, carried_body);
 	} else {
 		jelly_light = level2->prepare_water(water_look, physics, fish_body, carried_body);
 	}
@@ -500,6 +506,7 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 	int level = 1;
 	if (level1) level = 1;
 	else if (level2) level = 2;
+	else if (level3) level = 3;
 
 	glm::vec2 background_min = physics.bounds_min;
 	if (level2) background_min.y = level2->surface_y();
@@ -518,7 +525,7 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 	} else if (test_level) {
 		test_level->draw(sprites, world_to_clip, physics);
 	} else if (level3) {
-		level3->draw(sprites, world_to_clip);
+		level3->draw(sprites, world_to_clip, physics);
 	} else {
 		level2->draw(sprites, world_to_clip, physics);
 	}
