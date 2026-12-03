@@ -755,6 +755,8 @@ void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &c
 		big_fish.hold_open(seafloor_y + 2.0f);
 		puzzle.lose_pearl();
 		stop_chase_sounds();
+		glm::vec3 at = glm::vec3(big_fish.mouth_position(), 0.0f);
+		Sound::play_3D(BigFish::arrival_sound(), BigFish::arrival_volume, at, BigFish::arrival_reach);
 
 		//the bases stay hidden deep in the octopus pit
 		std::array<glm::vec2, 8> roots;
@@ -1221,7 +1223,7 @@ glm::vec2 Level2::arrival_shake() const {
 	const float strength = shake_strength * std::min({1.0f, rise, fade});
 
 	// keep the camera shaking throughout the chase
-	const float chase = big_fish.state == BigFish::Waiting || finale_started ? 0.0f : std::min(big_fish.time / 0.25f, 1.0f);
+	const float chase = big_fish.state == BigFish::Waiting || finale_started ? std::min(grab_time / 0.25f, 1.0f) : std::min(big_fish.time / 0.25f, 1.0f);
 	return (strength + BigFish::arrival_shake_size * chase) * glm::vec2(std::sin(clock * 67.0f), std::cos(clock * 53.0f))
 		- big_fish.shake();
 }
