@@ -78,6 +78,10 @@ glm::vec2 PlayMode::camera_target() const {
 		position.x = glm::mix(position.x, focus.x, 0.5f * pit_camera_blend);
 		position.y = glm::mix(position.y, std::min(position.y, focus.y), pit_camera_blend);
 		position.y = std::max(position.y, physics.bodies[fish_body].position.y - 0.5f * camera.view_size.y + 4.0f);
+		//show where the lamp leads while keeping the fish in the lower part of the view
+		float above = std::min(level2->tunnel_focus().y,
+			physics.bodies[fish_body].position.y + 0.5f * camera.view_size.y - 6.0f);
+		position.y = glm::mix(position.y, std::max(position.y, above), tunnel_camera_blend);
 	}
 	if (level2 && level2->ending_started()) {
 		glm::vec2 fish = physics.bodies[fish_body].position;
@@ -247,8 +251,12 @@ void PlayMode::update(float elapsed) {
 		float reveal = level2->ending_started() ? 0.0f : level2->pit_reveal(physics.bodies[fish_body].position);
 		float response = reveal > pit_camera_blend ? 0.9f : 0.6f;
 		pit_camera_blend = glm::mix(pit_camera_blend, reveal, 1.0f - std::exp(-response * elapsed));
+		float tunnel = level2->tunnel_reveal(physics.bodies[fish_body].position);
+		float tunnel_response = tunnel > tunnel_camera_blend ? 1.2f : 0.7f;
+		tunnel_camera_blend = glm::mix(tunnel_camera_blend, tunnel, 1.0f - std::exp(-tunnel_response * elapsed));
 		float height = glm::mix(developer_mode ? 40.0f : 24.0f, 48.0f,
 			pit_camera_blend);
+		height = glm::mix(height, std::max(height, 40.0f), tunnel_camera_blend);
 		height = glm::mix(height, Level2::ending_height, ending_camera_blend);
 		//move closer during a capture
 		bool captured = level2->show_dead_fish();

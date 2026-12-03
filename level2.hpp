@@ -31,6 +31,8 @@ struct Level2 {
 	float surface_y() const { return seafloor_y; }
 	float camera_floor(float x) const;
 	float pit_reveal(glm::vec2 const &position) const;
+	float tunnel_reveal(glm::vec2 const &position) const;
+	glm::vec2 tunnel_focus() const { return tunnel_entrance - glm::vec2(0.0f, 12.0f); }
 	glm::vec2 pit_focus() const { return pit_center + glm::vec2(0.0f, 10.0f - chest_depth); }
 	StaticBox2D pit_bounds() const {
 		return {pit_center - glm::vec2(pit_half_width, pit_depth), pit_center + glm::vec2(pit_half_width, 0.0f)};
@@ -151,8 +153,9 @@ private:
 	 */
 	//distance from the cave's left end to the player's starting position
 	static constexpr float entrance_distance = 12.0f;
-	//place the tunnel's left edge at 1/3
+	//leave room for the clam and door before the tunnel
 	static constexpr float tunnel_start_fraction = 1.0f / 3.0f;
+	static constexpr float tunnel_offset = 18.0f;
 	//leave a return route beneath the tunnel
 	static constexpr float tunnel_width = level_length / 3.0f;
 	glm::vec2 tunnel_center{0.0f};
@@ -261,7 +264,7 @@ private:
 	float roar_length = 0.0f;
 	void update_big_fish(float elapsed, Body2D &player, Camera2D const &camera);
 	SpriteTexture door_wheel_texture;
-	static constexpr float door_height = 30.0f;
+	static constexpr float door_height = 14.0f;
 	static constexpr float wheel_radius = door_height * 0.17f; //include the handles
 	size_t wheel_body = 0;
 	static constexpr float wheel_turn_speed = 2.5f; //radians per second at full push

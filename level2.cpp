@@ -132,6 +132,13 @@ float Level2::pit_reveal(glm::vec2 const &position) const {
 	return across * below;
 }
 
+float Level2::tunnel_reveal(glm::vec2 const &position) const {
+	if (tunnel_finished() || puzzle.machine_running()) return 0.0f;
+	float across = 1.0f - glm::smoothstep(10.0f, 26.0f, std::abs(position.x - tunnel_entrance.x));
+	float below = 1.0f - glm::smoothstep(tunnel_entrance.y + 6.0f, tunnel_entrance.y + 18.0f, position.y);
+	return across * below;
+}
+
 void Level2::setup_octopus_pit(UnderwaterPhysics &physics) {
 	ground = {{
 		{physics.bounds_min, glm::vec2(pit_center.x - pit_half_width, seafloor_y)},
@@ -293,7 +300,7 @@ void Level2::draw_pit_seal(DrawSprites const &sprites, glm::mat4 const &world_to
 void Level2::setup_tunnel(UnderwaterPhysics &physics) {
 	// compute tunnel related attributes
 	tunnel_size = tunnel_width * glm::vec2(1.0f, float(tunnel_texture.pixel_size.y) / float(tunnel_texture.pixel_size.x));
-	const float tunnel_left = physics.bounds_min.x + tunnel_start_fraction * (physics.bounds_max.x - physics.bounds_min.x);
+	const float tunnel_left = physics.bounds_min.x + tunnel_start_fraction * (physics.bounds_max.x - physics.bounds_min.x) + tunnel_offset;
 
 	tunnel_center = glm::vec2(tunnel_left + 0.5f * tunnel_size.x,
 		physics.bounds_max.y - 0.5f * tunnel_size.y);
@@ -560,17 +567,22 @@ std::optional<size_t> Level2::setup(UnderwaterPhysics &physics, Camera2D &camera
 	physics.bounds_max = glm::vec2(0.5f * level_length, 0.5f * corridor_height);
 	physics.obstacles.clear();
 	setup_tunnel(physics);
+	const float floor = seafloor_y;
+	pit_center = glm::vec2(glm::mix(physics.bounds_min.x, physics.bounds_max.x, 1.0f / 6.0f), floor);
+	const float clam_x = pit_center.x + 38.0f;
+	door_center = glm::vec2(clam_x + 28.0f,
+		floor + door_height * (2020.0f - 1024.0f) / 2048.0f);
 	
 	//keep the tunnel's full height, with a lower roof over the open water
 	float tunnel_left = tunnel_center.x - 0.5f * tunnel_size.x;
 	float tunnel_right = tunnel_center.x + 0.5f * tunnel_size.x;
 	float roof = seafloor_y + low_ceiling_height;
-	float door_room_left = physics.bounds_max.x - 40.0f;
+	float machine_room_left = physics.bounds_max.x - 40.0f;
 
 	ceiling = {{
 		{glm::vec2(physics.bounds_min.x, roof), glm::vec2(tunnel_left, physics.bounds_max.y)},
-		{glm::vec2(tunnel_right, roof), glm::vec2(door_room_left, physics.bounds_max.y)},
-		{glm::vec2(door_room_left, seafloor_y + 34.0f), physics.bounds_max}
+		{glm::vec2(tunnel_right, roof), glm::vec2(machine_room_left, physics.bounds_max.y)},
+		{glm::vec2(machine_room_left, floor + 34.0f), physics.bounds_max}
 	}};
 
 	for (StaticBox2D const &part : ceiling) physics.obstacles.push_back(part);
@@ -589,22 +601,12 @@ std::optional<size_t> Level2::setup(UnderwaterPhysics &physics, Camera2D &camera
 	/**
 	 * Clamp with Pearl Puzzle
 	 */
-	//leave room between clamp and flashlight
-	constexpr float clam_offset_from_lamp = 20.0f;
-	const float clam_x = flashlights[0].anchor.x + clam_offset_from_lamp;
-
-	const float floor = seafloor_y;
-	pit_center = glm::vec2(glm::mix(physics.bounds_min.x, physics.bounds_max.x, 1.0f / 6.0f), floor);
 	finale_started = false;
 	const size_t ground_start = physics.obstacles.size();
 	setup_octopus_pit(physics);
 	puzzle.setup(physics, glm::vec2(clam_x, floor + 0.5f * Level2Puzzle::clam_height),
 		pit_center + glm::vec2(0.0f, -chest_depth),
 		glm::vec2(glm::mix(physics.bounds_min.x, physics.bounds_max.x, 5.0f / 6.0f), floor + 0.5f * Level2Puzzle::scanner_height), *key_body, pit_depth, ground_start);
-
-	//align the visible right and bottom edges with the level bounds
-	door_center = glm::vec2(physics.bounds_max.x - door_height * (887.0f - 512.0f) / 2048.0f,
-		seafloor_y + door_height * (2020.0f - 1024.0f) / 2048.0f);
 
 	// reserve the tunnel before placing pipes
 	puzzle.decorate(physics, std::mt19937(random_seed),

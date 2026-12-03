@@ -60,6 +60,7 @@ struct PlayMode : Mode {
 
 private:
 	float pit_camera_blend = 0.0f;
+	float tunnel_camera_blend = 0.0f;
 	float ending_camera_blend = 0.0f;
 	glm::vec2 camera_target() const;
 	glm::vec2 camera_bounds_min() const;

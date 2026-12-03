@@ -130,6 +130,7 @@ void Level2Puzzle::decorate(UnderwaterPhysics const &physics, std::mt19937 rando
 		const float right = std::max(x, mouth.x) + 2.5f;
 		if ((left <= tunnel_edges.y && right >= tunnel_edges.x) ||
 			(left <= chest_center.x + 11.0f && right >= chest_center.x - 11.0f) ||
+			(left <= door_center.x + 10.0f && right >= clam_center.x - 8.0f) ||
 			mouth.y + 1.0f >= roof_at(mouth.x) || left < physics.bounds_min.x || right > physics.bounds_max.x) {
 			continue;
 		}
@@ -170,7 +171,8 @@ void Level2Puzzle::draw_decorations(DrawSprites const &sprites, glm::mat4 const 
 		const float lip = pipe.large ? big_pipe_lip * pipe.size.y : diagonal_pipe_lip * pipe.size.x;
 		const glm::vec2 center = pipe.mouth - lip * pipe.direction;
 		sprites.draw(pipe.large ? big_pipe_texture : pipe_texture, world_to_clip, center, pipe.size,
-			pipe.angle + (pipe.large ? 0.0f : PipeAngle), false, glm::u8vec4(255), 0.0f, DrawSprites::LightOnly);
+			pipe.angle + (pipe.large ? 0.0f : PipeAngle), false, glm::u8vec4(255), 0.0f,
+			pipe.large ? DrawSprites::Pillar : DrawSprites::LightOnly);
 	}
 
 	// keep loose trash behind the swimming fish
