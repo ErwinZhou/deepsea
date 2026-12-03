@@ -489,7 +489,7 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 	if (level1) {
 		jelly_light = level1->prepare_water(water_look, physics, carried_body, view_center, render_view);
 	} else if (test_level) {
-		test_level->prepare_water(water_look);
+		test_level->prepare_water(water_look, physics);
 	} else if (level3) {
 		jelly_light = level3->prepare_water(water_look, physics, fish_body, carried_body);
 	} else {

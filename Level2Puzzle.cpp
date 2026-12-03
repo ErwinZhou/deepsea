@@ -9,7 +9,8 @@ static constexpr float diagonal_pipe_lip = 0.66f;
 static constexpr float big_pipe_lip = 0.43f;
 
 static constexpr float ClamWarningTime = 0.8f;
-static constexpr float ClamClosedTime = 1.5f;
+static constexpr float ClamCloseDistance = 3.0f;
+static constexpr float ClamOpenDistance = 5.0f;
 static constexpr float PipeAngle = -0.7853982f;
 
 static Load<Sound::Sample> capture_sound(LoadTagDefault, []() -> Sound::Sample const * {
@@ -262,17 +263,13 @@ void Level2Puzzle::update(float elapsed, UnderwaterPhysics &physics, size_t play
 	Body2D &fish = physics.bodies[player_body];
 	StaticBox2D mouth{clam_center + clam_height * glm::vec2(-0.36f, -0.27f),
 		clam_center + clam_height * glm::vec2(0.36f, 0.0f)};
-	bool in_mouth = glm::distance(fish.position, glm::clamp(fish.position, mouth.min, mouth.max)) < fish.radius;
+	float distance = glm::distance(fish.position, glm::clamp(fish.position, mouth.min, mouth.max)) - fish.radius;
 	if (!clam_wedged) {
-		if (clam_time < 0.0f && fish.active && in_mouth) clam_time = 0.0f;
+		if (clam_time < 0.0f && fish.active && distance <= ClamCloseDistance) clam_time = 0.0f;
+		//leave a little space between closing and opening so it does not flicker at the edge
+		if (distance >= ClamOpenDistance) clam_time = -1.0f;
 		if (clam_time >= 0.0f) {
-			clam_time += elapsed;
-			if (clam_time >= ClamWarningTime && in_mouth && fish.active) {
-				fish.active = false;
-				hint_deaths.clam = true; // show hints for clam on rebirty
-			}
-
-			if (clam_time > ClamWarningTime + ClamClosedTime) clam_time = -1.0f;
+			clam_time = std::min(clam_time + elapsed, ClamWarningTime);
 		}
 	}
 	if (clam_wedged) wedge_time += elapsed;
@@ -437,10 +434,16 @@ bool Level2Puzzle::show_dead_fish() const {
 	return tentacles.holding_fish() && death_time < capture_hold_time + death_fade_time;
 }
 
-void Level2Puzzle::add_lights(Water::Look &look) const {
+void Level2Puzzle::add_lights(Water::Look &look, UnderwaterPhysics const &physics) const {
 	for (unsigned i = 0; i < coral_count; ++i) {
 		glm::vec2 outward = i == 0 ? glm::vec2(0.0f, 1.0f) : glm::vec2(i == 2 ? -1.0f : 1.0f, 0.0f);
 		look.glows.emplace_back(coral_positions[i] + outward, i == 0 ? 1.6f : 0.8f);
+	}
+	const Body2D &pearl = physics.bodies[pearl_body];
+	if (tentacles_distracted) {
+		look.glows.emplace_back(held_pearl, 0.22f);
+	} else if (pearl.active || (!clam_wedged && clam_time < ClamWarningTime)) {
+		look.glows.emplace_back(pearl.position, 0.22f);
 	}
 	glm::vec2 center = 0.5f * (look.view_min + look.view_max);
 	std::stable_sort(look.glows.begin(), look.glows.end(), [&](glm::vec3 const &a, glm::vec3 const &b) {
@@ -473,15 +476,15 @@ void Level2Puzzle::draw(DrawSprites const &sprites, glm::mat4 const &world_to_cl
 		constexpr float seam = 0.46f;
 		float settle = 0.2f * glm::smoothstep(0.0f, 0.35f, wedge_time);
 		sprites.draw(clam_open_texture, world_to_clip, clam_center + glm::vec2(0.0f, 0.5f * seam * clam_height - settle),
-			glm::vec2(clam_height, (1.0f - seam) * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone,
+			glm::vec2(clam_height, (1.0f - seam) * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged,
 			glm::vec4(0.0f, seam, 1.0f, 1.0f));
 		sprites.draw(clam_open_texture, world_to_clip, clam_center + glm::vec2(0.0f, (seam - 1.0f) * 0.5f * clam_height),
-			glm::vec2(clam_height, seam * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone,
+			glm::vec2(clam_height, seam * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged,
 			glm::vec4(0.0f, 0.0f, 1.0f, seam));
 	} else {
 		sprites.draw(closed ? clam_closed_texture : clam_open_texture, world_to_clip,
 			clam_center + glm::vec2(0.0f, 0.5f * (height - clam_height)), glm::vec2(clam_height, height),
-			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	Body2D const &pipe = physics.bodies[pipe_body];
 	if (pipe.active || clam_wedged) {
@@ -492,42 +495,42 @@ void Level2Puzzle::draw(DrawSprites const &sprites, glm::mat4 const &world_to_cl
 			//the front lip hides the lower end of the prop between the shells
 			constexpr float lip = 0.30f;
 			sprites.draw(clam_open_texture, world_to_clip, clam_center + glm::vec2(0.0f, (lip - 1.0f) * 0.5f * clam_height),
-				glm::vec2(clam_height, lip * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone,
+				glm::vec2(clam_height, lip * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged,
 				glm::vec4(0.0f, 0.0f, 1.0f, lip));
 		}
 	}
 	Body2D const &pearl = physics.bodies[pearl_body];
 	if (pearl.active || (!clam_wedged && !closed)) {
 		sprites.draw(pearl_texture, world_to_clip, pearl.position, glm::vec2(1.6f),
-			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	if (!tentacles_departed) tentacles.draw(world_to_clip, clock);
 	if (chest_open) {
 		//lift the lid using the top half of the chest art
 		constexpr float seam = 0.45f;
 		sprites.draw(chest_texture, world_to_clip, chest_center + glm::vec2(0.0f, (seam - 1.0f) * 0.5f * chest_height),
-			glm::vec2(chest_height, seam * chest_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone,
+			glm::vec2(chest_height, seam * chest_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged,
 			glm::vec4(0.0f, 0.0f, 1.0f, seam));
 		sprites.draw(chest_texture, world_to_clip, chest_center + glm::vec2(-0.55f, 0.5f * seam * chest_height + 0.85f),
-			glm::vec2(chest_height, (1.0f - seam) * chest_height), 0.23f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone,
+			glm::vec2(chest_height, (1.0f - seam) * chest_height), 0.23f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged,
 			glm::vec4(0.0f, seam, 1.0f, 1.0f));
 	} else {
 		sprites.draw(chest_texture, world_to_clip, chest_center, glm::vec2(chest_height),
-			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	if (tentacles_distracted) {
 		sprites.draw(pearl_texture, world_to_clip, held_pearl, glm::vec2(1.6f),
-			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	Body2D const &card = physics.bodies[card_body];
 	if (card.active) {
 		sprites.draw(keycard_texture, world_to_clip, card.position, glm::vec2(1.85f),
-			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	bool unlocked = machine_time >= 0.0f;
 	sprites.draw(unlocked ? scanner_unlocked_texture : scanner_locked_texture,
 		world_to_clip, scanner_center, glm::vec2(scanner_height),
-		0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+		0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 }
 
 float Level2Puzzle::fade_amount() const {

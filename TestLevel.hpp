@@ -19,7 +19,7 @@ struct TestLevel {
 	void push_flashlight(UnderwaterPhysics &physics, size_t player_body, glm::vec2 const &movement, float elapsed);
 	void check_puzzle_hits(UnderwaterPhysics &physics);
 	bool restart_requested() const;
-	void prepare_water(Water::Look &look) const;
+	void prepare_water(Water::Look &look, UnderwaterPhysics const &physics) const;
 	void draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, UnderwaterPhysics const &physics) const;
 	float fade_amount() const;
 

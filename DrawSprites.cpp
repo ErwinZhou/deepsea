@@ -54,7 +54,8 @@ DrawSprites::DrawSprites() {
 		"#define TUNNEL " + std::to_string(Tunnel) + "\n" +
 		"#define FAR_TAIL " + std::to_string(FarTail) + "\n" +
 		"#define SOFT_LIGHT " + std::to_string(SoftLight) + "\n" +
-		"#define HELD_PREDATOR " + std::to_string(HeldPredator) + "\n";
+		"#define HELD_PREDATOR " + std::to_string(HeldPredator) + "\n" +
+		"#define SUBMERGED " + std::to_string(Submerged) + "\n";
 
 	program = gl_compile_program(
 		"#version 330\n"
@@ -104,13 +105,13 @@ DrawSprites::DrawSprites() {
 		"	}\n"
 		"	if (color.a < 0.0039 && eye_halo < 0.01) discard;\n"
 		"	vec2 world = mix(VIEW_MIN, VIEW_MAX, 0.5 * clip + 0.5);\n"
-		"	bool surface = MATERIAL == SURFACE || MATERIAL == STONE || MATERIAL == PREDATOR || MATERIAL == HELD_PREDATOR || MATERIAL == PLAYER || MATERIAL == CRACKED || MATERIAL == PILLAR || MATERIAL == LIGHT_ONLY || MATERIAL == TUNNEL;\n"
+		"	bool surface = MATERIAL == SURFACE || MATERIAL == STONE || MATERIAL == PREDATOR || MATERIAL == HELD_PREDATOR || MATERIAL == PLAYER || MATERIAL == CRACKED || MATERIAL == PILLAR || MATERIAL == LIGHT_ONLY || MATERIAL == TUNNEL || MATERIAL == SUBMERGED;\n"
 		"	float lit = MATERIAL != EMISSIVE ? light(world, surface) : 1.0;\n"
 		"	float shade = surface ? 0.45 + 0.55 * lit : lit;\n"
 		//adjust brightness for each kind of sprite
 		"	if (MATERIAL == PLAYER) shade = 0.03 + 0.55 * lit + 0.35 * eye_light;\n"
 		"	float wet_shine = 0.0;\n"
-		"	if (MATERIAL == PREDATOR || MATERIAL == HELD_PREDATOR) {\n"
+		"	if (MATERIAL == PREDATOR || MATERIAL == HELD_PREDATOR || MATERIAL == SUBMERGED) {\n"
 		//use jaw shading to give teeth rounded lighting
 		// based on https://en.wikipedia.org/wiki/Normal_mapping
 		"		const float BLUR = 5.0;\n"
@@ -127,7 +128,7 @@ DrawSprites::DrawSprites() {
 		"		float shine = 0.0;\n"
 		"		for (int i = 0; i < GLOW_COUNT; ++i) {\n"
 		"			vec2 to_light = GLOWS[i].xy - world;\n"
-		"			vec2 falloff = to_light / (2.0 * GLOW_RADIUS);\n"
+		"			vec2 falloff = to_light / ((MATERIAL == SUBMERGED ? 1.0 : 2.0) * GLOW_RADIUS);\n"
 		"			float reach = GLOWS[i].z * exp(-dot(falloff, falloff));\n"
 		"			vec3 light_direction = normalize(vec3(to_light, 3.0));\n"
 		"			vec3 halfway = normalize(light_direction + vec3(0.0, 0.0, 1.0));\n"
@@ -136,6 +137,10 @@ DrawSprites::DrawSprites() {
 		"		}\n"
 		"		shade = 0.004 + 0.3 * max(0.0, lit - BRIGHTNESS * DIM) + 1.6 * diffuse;\n"
 		"		wet_shine = 0.5 * shine * color.a * dot(color.rgb, vec3(1.0 / 3.0));\n"
+		"		if (MATERIAL == SUBMERGED) {\n"
+		"			shade = 0.018 + 0.2 * max(0.0, lit - BRIGHTNESS * DIM) + 0.7 * BRIGHTNESS * diffuse;\n"
+		"			wet_shine *= 0.15 * BRIGHTNESS;\n"
+		"		}\n"
 		"	}\n"
 		"	if (MATERIAL == STONE) shade = 0.12 + 0.6 * lit;\n"
 		//keep light-dependent objects hidden without a nearby, unblocked source

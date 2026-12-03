@@ -811,7 +811,7 @@ glm::vec3 Level2::prepare_water(Water::Look &look, UnderwaterPhysics const &phys
 	look.brightness = scene_brightness;
 	look.time = clock;
 
-	puzzle.add_lights(look);
+	puzzle.add_lights(look, physics);
 	if (finale_started) {
 		//light comes through the passage behind the jaws
 		look.glow_radius = glm::vec2(12.0f, 14.0f);
@@ -936,18 +936,18 @@ void Level2::draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, Un
 		sprites.draw(door_texture, world_to_clip, door_center, door_size, 0.0f, false, glm::u8vec4(0, 0, 0, 255));
 		const glm::vec2 edge_size(0.16f * door_size.x, door_size.y);
 		const glm::vec2 hinge = door_center + glm::vec2(0.34f * door_size.x, 0.0f);
-		sprites.draw(door_texture, world_to_clip, hinge, edge_size);
+		sprites.draw(door_texture, world_to_clip, hinge, edge_size, 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 
 	} else {
-		sprites.draw(door_texture, world_to_clip, door_center, door_size);
-		sprites.draw(door_wheel_texture, world_to_clip, door_center, door_size, wheel_angle);
+		sprites.draw(door_texture, world_to_clip, door_center, door_size, 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
+		sprites.draw(door_wheel_texture, world_to_clip, door_center, door_size, wheel_angle, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 		//the arrow fills as the wheel opens
 		float opened = glm::clamp(wheel_angle / wheel_open_angle, 0.0f, 1.0f);
 		float radius = wheel_radius * 1.03f;
 		auto stroke = [&](glm::vec2 const &a, glm::vec2 const &b, uint8_t shade) {
 			glm::vec2 delta = b - a;
 			sprites.draw(wheel_mark_texture, world_to_clip, 0.5f * (a + b), glm::vec2(glm::length(delta), 0.08f),
-				std::atan2(delta.y, delta.x), false, glm::u8vec4(shade, shade, shade, 255), 0.0f, DrawSprites::Stone);
+				std::atan2(delta.y, delta.x), false, glm::u8vec4(shade, shade, shade, 255), 0.0f, DrawSprites::Submerged);
 		};
 		constexpr int steps = 32;
 		for (int i = 0; i < steps; ++i) {
@@ -962,11 +962,6 @@ void Level2::draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, Un
 		stroke(tip + glm::vec2(0.45f, 0.7f), tip, 180);
 	}
 
-	if (jelly_body && physics.bodies[*jelly_body].active) {
-		const float pulse = 1.0f + 0.035f * std::sin(clock * 1.3f);
-		sprites.draw(*jellyfish_texture, world_to_clip, jelly_position(physics.bodies[*jelly_body]), glm::vec2(1.8f * pulse, 2.15f / pulse),
-			0.04f * std::sin(clock * 0.4f), false, glm::u8vec4(175, 185, 190, 165), 0.0f, DrawSprites::Emissive);
-	}
 
 	/**
 	 * Tunnel Related
@@ -974,7 +969,8 @@ void Level2::draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, Un
 	for (Flashlight const &flashlight : flashlights) {
 		const glm::vec2 size(flashlight.height * float(flashlight_texture.pixel_size.x) / float(flashlight_texture.pixel_size.y),
 			flashlight.height);
-		sprites.draw(flashlight_texture, world_to_clip, flashlight.center, size, glm::radians(flashlight.tilt));
+		sprites.draw(flashlight_texture, world_to_clip, flashlight.center, size, glm::radians(flashlight.tilt), false,
+			glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	for (Coral const &coral : corals) {
 		sprites.draw(coral_texture, world_to_clip, coral.position, glm::vec2(coral_size), coral.angle,
@@ -1006,6 +1002,12 @@ void Level2::draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, Un
 	sprites.draw(flashlight_base_texture, world_to_clip, ledge_center, ledge_size, 0.0f, false,
 		glm::u8vec4(0, 0, 0, 255), 0.0f, DrawSprites::Pillar);
 	puzzle.draw(sprites, world_to_clip, physics);
+	if (jelly_body && physics.bodies[*jelly_body].active) {
+		const float pulse = 1.0f + 0.035f * std::sin(clock * 1.3f);
+		sprites.draw(*jellyfish_texture, world_to_clip, jelly_position(physics.bodies[*jelly_body]), glm::vec2(1.8f * pulse, 2.15f / pulse),
+			0.04f * std::sin(clock * 0.4f), false, glm::u8vec4(175, 185, 190, 165), 0.0f, DrawSprites::Emissive);
+	}
+
 	draw_pit_seal(sprites, world_to_clip);
 	for (StaticBox2D const &part : ceiling) {
 		sprites.draw(floor_texture, world_to_clip, 0.5f * (part.min + part.max), part.max - part.min,

@@ -28,7 +28,7 @@ struct Level2Puzzle {
 	void update(float elapsed, UnderwaterPhysics &physics, size_t player_body, Camera2D const &camera, bool guard_active = true);
 	void restore(UnderwaterPhysics &physics, Body2D &fish, Checkpoint const &entry,
 		std::optional<size_t> carried);
-	void add_lights(Water::Look &look) const;
+	void add_lights(Water::Look &look, UnderwaterPhysics const &physics) const;
 	void draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, UnderwaterPhysics const &physics) const;
 	void draw_backdrop(glm::mat4 const &world_to_clip) const;
 	void draw_grip(glm::mat4 const &world_to_clip) const { tentacles.draw(world_to_clip, clock, true); }
