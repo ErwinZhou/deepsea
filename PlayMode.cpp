@@ -1,115 +1,146 @@
 #include "PlayMode.hpp"
 
 #include "data_path.hpp"
-#include "DrawLines.hpp"
 #include "gl_errors.hpp"
-#include "Load.hpp"
+#include "Sound.hpp"
+#include "Checkpoint.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 
-Load<Sound::Sample> fish_roar(LoadTagDefault, []() -> Sound::Sample const * {
-	return new Sound::Sample(data_path("modified_big_fish_roar.opus"));
-});
-
-Load<Sound::Sample> fish_roar_near(LoadTagDefault, []() -> Sound::Sample const * {
-	return new Sound::Sample(data_path("modified_big_fish_roar1.opus"));
-});
-
-Load<Sound::Sample> charge_sound(LoadTagDefault, []() -> Sound::Sample const * {
-	return new Sound::Sample(data_path("modified_big_fish_roar_charge.opus"));
-});
-
-Load<Sound::Sample> chomp_sound(LoadTagDefault, []() -> Sound::Sample const * {
-	return new Sound::Sample(data_path("modified_chomp.opus"));
-});
-
-Load<Sound::Sample> rumble_sound(LoadTagDefault, []() -> Sound::Sample const * {
-	return new Sound::Sample(data_path("modified_rumble.opus"));
-});
-
-Load<Sound::Sample> rock_hit_sound(LoadTagDefault, []() -> Sound::Sample const * {
-	return new Sound::Sample(data_path("modified_rock_hit.opus"));
-});
-
-Load<Sound::Sample> ambient_sound(LoadTagDefault, []() -> Sound::Sample const * {
-	return new Sound::Sample(data_path("ambient_deep.opus"));
-});
-
-Load<Sound::Sample> presence_sound(LoadTagDefault, []() -> Sound::Sample const * {
-	return new Sound::Sample(data_path("big_fish_presence.opus"));
-});
-
-PlayMode::PlayMode()
-	: cave_texture(data_path("cavern_background.png")),
+PlayMode::PlayMode(LevelId start_level, Checkpoint const &entry, std::string const &checkpoint_file,
+	float display_gain, bool developer_mode)
+	: level_id(start_level),
+	  display_gain(display_gain),
+	  developer_mode(developer_mode && start_level == LevelId::Two),
+	  checkpoint_file(checkpoint_file),
+	  entry_belly_contents(entry.belly_contents),
+	  saved_puzzles(entry.puzzle_flags),
 	  fish_texture(data_path("normal.png")),
 	  kirby_texture(data_path("kirby.png")),
 	  fat_texture(data_path("fat.png")),
 	  fat_glow_texture(data_path("fat_with_glow.png")),
-	  stone_texture(data_path("small_rock.png")),
-	  cavern_texture(data_path("cavern_rock.png")),
-	  background_texture(data_path("cavern_background.png")),
-	  jellyfish_texture(data_path("jellyfish.png")) {
-	float far_roar_length = float(fish_roar->data.size()) / 48000.0f;
-	float passing_time = (far_start - far_end) / far_speed;
-	warning_length = far_begin + std::max(far_roar_length, passing_time) + near_roar_gap;
-	far_roar_end = far_begin + far_roar_length;
-	near_roar_end = warning_length + float(fish_roar_near->data.size()) / 48000.0f;
-	camera.view_size = glm::vec2(camera_height * (16.0f / 9.0f), camera_height);
-	camera.dead_zone = glm::vec2(5.0f, 2.5f);
-	camera.follow_speed = 4.0f;
-	physics.bounds_min = glm::vec2(-0.5f * level_length, -0.5f * corridor_height);
-	physics.bounds_max = glm::vec2(0.5f * level_length, 0.5f * corridor_height);
-	camera.center = camera.constrain(glm::vec2(physics.bounds_min.x, 0.0f), physics.bounds_min, physics.bounds_max);
-	physics.bodies = {
-		{.radius = fish_radius, .drag = 1.8f, .current_scale = 0.0f, .kind = Body2D::Fish},
-		{.radius = 0.35f},
-		{.inverse_mass = 0.625f, .radius = 0.43f}
-	};
-	cave.setup(physics);
-	//place stones relative to the wall so changing the camera cannot move them into it
-	physics.bodies[1].position = glm::vec2(cave.first_wall.x - 6.0f, 6.5f);
-	physics.bodies[2].position = glm::vec2(cave.first_wall.x - 11.0f, -4.0f);
-	jelly_body = physics.bodies.size();
-	glm::vec2 jelly_start = cave.wall_crack_position(cave.first_wall) - glm::vec2(4.0f, 0.0f);
-	physics.bodies.push_back({.position = jelly_start, .radius = jelly_radius, .drag = jelly_drag, .current_scale = 0.0f, .kind = Body2D::Jelly});
-	//start beside the jellyfish with the crack in view
-	physics.bodies[fish_body].position = jelly_start - glm::vec2(2.4f, -0.2f);
-	const glm::vec2 extra_rock_offset(-4.0f, 2.0f);
-	physics.bodies.push_back({.position = physics.bodies[fish_body].position + extra_rock_offset, .radius = 0.35f});
-	camera.center = camera.constrain(physics.bodies[fish_body].position, physics.bounds_min, physics.bounds_max);
-	big_fish.reset_for_world(physics.bounds_min, physics.bounds_max);
-	// starts silent and fades in with the picture
-	ambient = Sound::loop(*ambient_sound, 0.0f);
-	ambient->set_volume(1.0f, fade_in_time);
-}
+	  stone_texture(data_path("small_rock.png")) {
+	physics.bodies.push_back({.radius = fish_radius, .drag = 1.8f, .current_scale = 0.0f, .kind = Body2D::Fish});
+	if (level_id == LevelId::One) {
+		level1.emplace();
+		level1->setup(physics, camera, fish_body);
+	} else if (level_id == LevelId::Test) {
+		test_level.emplace();
+		test_level->setup(physics, camera, fish_body);
+	} else if (level_id == LevelId::Three) {
+		level3.emplace();
+		std::optional<Body2D> belly = entry.belly_contents;
+		carried_body = level3->setup(physics, camera, fish_body, belly);
+		if (carried_body) state = FishState::Fat;
+		
+	} else {
+		assert(level_id == LevelId::Two && "play mode requires a supported level");
+		level2.emplace(max_swim_speed);
+		// loose puzzle items come back beside the checkpoint
+		std::optional<Body2D> belly = entry.belly_contents;
+		if (entry.puzzle_flags != 0 && belly && belly->kind != Body2D::Trash) {
+			belly.reset();
+		}
+		carried_body = level2->setup(physics, camera, fish_body, belly);
 
-PlayMode::~PlayMode() {
-	//stop this run's sounds before restarting
-	if (ambient) ambient->stop();
-	if (presence) presence->stop();
-	stop_roars(0.0f);
-}
+		// restore solved puzzles before placing the jellyfish
+		if (entry.puzzle_flags != 0) {
+			level2->resume_checkpoint(physics, fish_body, entry, carried_body);
+			camera.center = camera.constrain(physics.bodies[fish_body].position, physics.bounds_min, physics.bounds_max);
+		}
 
-void PlayMode::stop_roars(float fade) {
-	for (auto *roar : {&far_roar, &near_roar, &charge_roar}) {
-		if (*roar) (*roar)->stop(fade);
-		*roar = nullptr;
+		// place the jellyfish beside the final spawn
+		if (!level2->has_jelly()) {
+			level2->place_jelly_nearby(physics, fish_body);
+		}
+
+		if (carried_body) {
+			state = FishState::Fat;
+		}
 	}
+	if (level2) camera.center = camera.constrain(camera_target(), camera_bounds_min(), physics.bounds_max);
+	if (this->developer_mode) {
+		camera.view_size = glm::vec2(40.0f * (16.0f / 9.0f), 40.0f);
+		camera.center = camera.constrain(camera_target(), camera_bounds_min(), physics.bounds_max);
+	}
+}
+
+glm::vec2 PlayMode::camera_target() const {
+	glm::vec2 position = physics.bodies[fish_body].position;
+	if (level2 && level2->show_dead_fish()) return position;
+	if (level2) {
+		//look slightly lower near the floor so puzzle objects stay in the shot
+		float near_floor = 1.0f - glm::smoothstep(12.0f, 24.0f, position.y - level2->camera_floor(position.x));
+		position.y -= 3.0f * near_floor;
+		//frame the chest and its guards together
+		glm::vec2 focus = level2->pit_focus();
+		position.x = glm::mix(position.x, focus.x, 0.5f * pit_camera_blend);
+		position.y = glm::mix(position.y, std::min(position.y, focus.y), pit_camera_blend);
+		position.y = std::max(position.y, physics.bodies[fish_body].position.y - 0.5f * camera.view_size.y + 4.0f);
+		//show where the lamp leads while keeping the fish in the lower part of the view
+		float above = std::min(level2->tunnel_focus().y,
+			physics.bodies[fish_body].position.y + 0.5f * camera.view_size.y - 6.0f);
+		position.y = glm::mix(position.y, std::max(position.y, above), tunnel_camera_blend);
+	}
+	if (level2 && level2->ending_started()) {
+		glm::vec2 fish = physics.bodies[fish_body].position;
+		glm::vec2 frame = level2->ending_frame();
+		glm::vec2 focus(std::min(fish.x + 12.0f, frame.x), frame.y);
+		position = glm::mix(position, focus, ending_camera_blend);
+		position.x = std::min(position.x, frame.x);
+	}
+	return position;
+}
+
+glm::vec2 PlayMode::camera_bounds_min() const {
+	glm::vec2 lower = physics.bounds_min;
+	if (level2) {
+		//retain room below the pit while the view eases back to the corridor
+		float floor = glm::mix(level2->surface_y(), level2->pit_bounds().min.y, pit_camera_blend);
+		lower.y = std::min(floor, level2->camera_floor(physics.bodies[fish_body].position.x)) - 3.0f;
+		if (level2->ending_started()) {
+			lower.y = std::min(lower.y, glm::mix(-43.0f, level2->ending_frame().y - 28.0f, ending_camera_blend));
+		}
+	}
+	return lower;
+}
+
+std::optional<Body2D> PlayMode::carried_contents() const {
+	if (!carried_body) return std::nullopt;
+
+	// leave rocks out of level two checkpoints
+	const Body2D &body = physics.bodies[*carried_body];
+	if (level2 && body.kind == Body2D::Rock) return std::nullopt;
+
+	return body;
+}
+
+void PlayMode::clear_input() {
+	input = {};
+	if (state == FishState::Kirby) state = FishState::Normal;
 }
 
 bool PlayMode::handle_event(SDL_Event const &evt, glm::uvec2 const &) {
 	if (evt.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-		input = {};
-		if (state == FishState::Kirby) state = FishState::Normal;
+		clear_input();
 		return true;
 	}
 	if (evt.type != SDL_EVENT_KEY_DOWN && evt.type != SDL_EVENT_KEY_UP) return false;
 	if (evt.type == SDL_EVENT_KEY_DOWN && evt.key.repeat) return false;
+	if (transition_time >= 0.0f && evt.key.key != SDLK_ESCAPE) {
+		return true;
+	}
 	bool pressed = evt.type == SDL_EVENT_KEY_DOWN;
 	switch (evt.key.key) {
+	case SDLK_LSHIFT:
+	case SDLK_RSHIFT:
+		if (!developer_mode) return false;
+		input.fast = pressed;
+		break;
 	case SDLK_W: input.up = pressed; break;
 	case SDLK_S: input.down = pressed; break;
 	case SDLK_A: input.left = pressed; break;
@@ -119,9 +150,6 @@ bool PlayMode::handle_event(SDL_Event const &evt, glm::uvec2 const &) {
 		input.space = pressed;
 		if (!pressed) input.suppress_suction = false;
 		break;
-	case SDLK_ESCAPE:
-		if (pressed) Mode::set_current(nullptr);
-		break;
 	default: return false;
 	}
 	return true;
@@ -129,15 +157,37 @@ bool PlayMode::handle_event(SDL_Event const &evt, glm::uvec2 const &) {
 
 void PlayMode::update(float elapsed) {
 	if (!std::isfinite(elapsed) || elapsed <= 0.0f) return;
+	if (transition_time >= 0.0f) {
+		transition_time += elapsed;
+		if (transition_time >= transition_fade_time) {
+			//keep this mode alive until update returns after replacing it
+			std::shared_ptr<Mode> const keep = shared_from_this();
+
+			if (level2) {
+				const Checkpoint entry{.level = 3, .belly_contents = carried_contents()};
+				Mode::set_current(std::make_shared<PlayMode>(LevelId::Three, entry, checkpoint_file, display_gain));
+				return;
+			}
+
+			// carry the swallowed item into level two
+			const Checkpoint entry{.level = 2, .belly_contents = carried_contents()};
+			Mode::set_current(std::make_shared<PlayMode>(LevelId::Two, entry, checkpoint_file, display_gain));
+		}
+		return;
+	}
 	// hit stop, based on https://uhiyama-lab.com/en/notes/unity/unity-game-feel-hit-feedback/
 	if (hit_stop > 0.0f) {
 		hit_stop -= elapsed;
 		return;
 	}
 	glm::vec2 move(float(input.right) - float(input.left), float(input.up) - float(input.down));
+	// stop swimming once level 3's exit starts the ending
+	if (level3 && level3->exit_reached()) move = glm::vec2(0.0f);
 	if (move != glm::vec2(0.0f)) {
 		move = glm::normalize(move);
-		has_swum = true;
+		if (level1) {
+			level1->has_swum = true;
+		}
 		// face the way the keys point, even while still drifting the other way
 		facing = move;
 	}
@@ -151,185 +201,175 @@ void PlayMode::update(float elapsed) {
 		//control responsiveness based on https://www.gamedeveloper.com/design/principles-of-virtual-sensation
 		if (input.space) fish_visual_angle = target_angle;
 	}
-	clock += elapsed;
-	rumble = std::max(0.0f, rumble - elapsed);
-	cave.update(physics, big_fish, elapsed);
-	{ // freeze briefly when a spat rock lands, longer when something breaks
-		constexpr float HitStop = 0.06f;
-		constexpr float BreakStop = 0.12f;
-		constexpr float CrashRumble = 0.6f;
-		if (cave.events.hit) hit_stop = HitStop;
-		if (cave.events.broke) hit_stop = BreakStop;
-		if (cave.events.crashed) rumble = CrashRumble;
-	}
-	{ // every impact is heard from where it happened
-		glm::vec3 at = glm::vec3(cave.events.at, 0.0f);
-		if (cave.events.missed) Sound::play_3D(*rock_hit_sound, rock_miss_volume, at, rock_reach);
-		if (cave.events.hit) Sound::play_3D(*rock_hit_sound, 1.0f, at, rock_reach);
-		if (cave.events.broke || cave.events.crashed) Sound::play_3D(*rumble_sound, 1.0f, at, rumble_reach);
-		if (cave.events.crashed) Sound::play_3D(*rock_hit_sound, 1.0f, at, rumble_reach);
-	}
-
 	// step physics at a fixed rate so it plays the same at any frame rate
 	accumulated_time += std::min(elapsed, 0.1f);
 	while (accumulated_time >= UnderwaterPhysics::fixed_step) {
-		auto &fish = physics.bodies[fish_body];
 		// suck first, so a rock at the mouth isn't bumped away by the collision
 		update_interaction();
+		if (level1) {
+			hit_stop = std::max(hit_stop, level1->before_physics(physics, float(UnderwaterPhysics::fixed_step)));
+		} else if (level3){
+			hit_stop = std::max(hit_stop, level3->before_physics(physics, float(UnderwaterPhysics::fixed_step)));
+		}
+		auto &fish = physics.bodies[fish_body];
 		glm::vec2 swim_thrust = move * swim_force;
-		if (carried_body && physics.bodies[*carried_body].kind == Body2D::Rock && move != glm::vec2(0.0f)) {
+		if (carried_body && (physics.bodies[*carried_body].kind == Body2D::Rock
+			|| physics.bodies[*carried_body].kind == Body2D::Key || physics.bodies[*carried_body].kind == Body2D::Pipe) && move != glm::vec2(0.0f)) {
 			const float acceleration_scale = 1.0f / (1.0f + carried_inertia_per_radius * physics.bodies[*carried_body].radius);
 			// reduce net acceleration while keeping enough thrust to overcome drag at full speed
 			swim_thrust = swim_thrust * acceleration_scale + fish.velocity * fish.drag * (1.0f - acceleration_scale);
 		}
+		const glm::vec2 previous_position = fish.position;
+
+		if (developer_mode && input.fast && fish.active) fish.velocity = move * 24.0f;
+
 		fish.add_force(swim_thrust);
+		if (test_level) test_level->check_puzzle_hits(physics);
+		if (level2) level2->check_puzzle_hits(physics);
+
 		physics.step();
+
+		if (test_level) {
+			test_level->push_flashlight(physics, fish_body, move, float(UnderwaterPhysics::fixed_step));
+		} else if (level2) {
+			level2->push_door_wheel(physics, fish_body, move, float(UnderwaterPhysics::fixed_step));
+			level2->push_flashlight(physics, fish_body, move, float(UnderwaterPhysics::fixed_step));
+			level2->update_worm(physics, fish_body, previous_position, float(UnderwaterPhysics::fixed_step));
+			level2->check_tunnel_exit(fish, previous_position, carried_body);
+		}
+
 		float speed = glm::length(fish.velocity);
-		if (fish.active && speed > max_swim_speed) fish.velocity *= max_swim_speed / speed;
+		float speed_limit = developer_mode && input.fast ? 24.0f : max_swim_speed;
+
+		if (fish.active && speed > speed_limit) fish.velocity *= speed_limit / speed;
 		accumulated_time -= UnderwaterPhysics::fixed_step;
 	}
 
-	camera.update(physics.bodies[fish_body].position, elapsed, physics.bounds_min, physics.bounds_max);
-	float view_left = camera.center.x - 0.5f * camera.view_size.x;
+	if (test_level) {
+		test_level->update(elapsed, physics, fish_body, camera);
+	}
+	if (level3) {
+		level3->update(elapsed, physics, fish_body);
+	}
+	if (level2) {
+		ending_camera_blend = glm::mix(ending_camera_blend, level2->ending_started() ? 1.0f : 0.0f,
+			1.0f - std::exp(-1.2f * elapsed));
+		float reveal = level2->ending_started() ? 0.0f : level2->pit_reveal(physics.bodies[fish_body].position);
+		float response = reveal > pit_camera_blend ? 0.9f : 0.6f;
+		pit_camera_blend = glm::mix(pit_camera_blend, reveal, 1.0f - std::exp(-response * elapsed));
+		float tunnel = level2->tunnel_reveal(physics.bodies[fish_body].position);
+		float tunnel_response = tunnel > tunnel_camera_blend ? 1.2f : 0.7f;
+		tunnel_camera_blend = glm::mix(tunnel_camera_blend, tunnel, 1.0f - std::exp(-tunnel_response * elapsed));
+		float height = glm::mix(developer_mode ? 40.0f : 24.0f, 48.0f,
+			pit_camera_blend);
+		height = glm::mix(height, std::max(height, 40.0f), tunnel_camera_blend);
+		height = glm::mix(height, Level2::ending_height, ending_camera_blend);
+		//move closer during a capture
+		bool captured = level2->show_dead_fish();
+		if (captured) height = 28.0f;
+		camera.follow_speed = captured ? 8.0f : 4.0f;
+		camera.dead_zone = glm::mix(glm::vec2(5.0f, 2.5f), glm::vec2(1.0f, 1.5f), ending_camera_blend);
+		camera.view_size = glm::mix(camera.view_size, glm::vec2(height * (16.0f / 9.0f), height),
+			1.0f - std::exp(-2.5f * elapsed));
+		if (level2->ending_started() && camera.view_size.y > Level2::ending_height) {
+			camera.view_size = glm::vec2(Level2::ending_height * (16.0f / 9.0f), Level2::ending_height);
+		}
+	}
+	camera.update(camera_target(), elapsed, camera_bounds_min(), physics.bounds_max);
+	if (level2 && level2->ending_started()) {
+		camera.center.x = std::min(camera.center.x, level2->ending_frame().x);
+	}
+	if (level2) {
+		level2->update(elapsed, physics, camera, fish_body);
+
+		if (level2->exit_reached() && transition_time < 0.0f) {
+			transition_time = 0.0f;
+			input = {};
+			hit_stop = 0.0f;
+		}
+
+		// save newly completed puzzles
+		const Checkpoint &progress = level2->puzzle_progress();
+		if (!checkpoint_file.empty() && progress.puzzle_flags != saved_puzzles &&
+			(!pending_save || pending_save->puzzle_flags != progress.puzzle_flags)) {
+			save_retry_remaining = 0.0f;
+			pending_save = progress;
+			pending_save->belly_contents = carried_contents();
+
+			//bring the jellyfish back beside the checkpoint
+			pending_save->jelly_nearby = level2->has_jelly();
+			if (pending_save->belly_contents && pending_save->belly_contents->kind == Body2D::Jelly) {
+				pending_save->belly_contents.reset();
+			}
+		}
+
+		// keep this exact checkpoint if writing fails
+		save_retry_remaining = std::max(0.0f, save_retry_remaining - elapsed);
+		if (pending_save && save_retry_remaining == 0.0f) {
+			if (save_checkpoint(checkpoint_file, *pending_save)) {
+				saved_puzzles = pending_save->puzzle_flags;
+				pending_save.reset();
+			} else {
+				save_retry_remaining = save_retry_delay;
+			}
+		}
+	}
 	Sound::listener.set_position_right(glm::vec3(camera.center, listener_depth), glm::vec3(1.0f, 0.0f, 0.0f), elapsed);
 
-	big_fish.prey = physics.bodies[fish_body].position;
-	big_fish.update(elapsed);
-	{ // the big fish wakes once the first room is behind you
-		if (warning_time < 0.0f && view_left > cave.first_wall.x + dark_past_wall) {
-			warning_time = 0.0f;
-			if (ambient) ambient->set_volume(ambient_quiet_volume, ambient_fade_down);
-		}
-		float before = warning_time;
-		if (warning_time >= 0.0f) warning_time += elapsed;
-		if (big_fish.state == BigFish::Waiting && warning_time >= 0.0f) {
-			if (before < far_begin && warning_time >= far_begin) {
-				glm::vec3 at = glm::vec3(big_fish.far_mouth(far_hinge(camera.center)), -far_roar_depth);
-				far_roar = Sound::play_3D(*fish_roar, far_roar_volume, at, far_roar_reach);
-				Sound::play_3D(*rumble_sound, far_roar_volume, at, far_roar_reach);
+	bool restart = false;
+	if (level1) {
+		level1->after_physics(physics, camera, carried_body, elapsed);
+
+		if (level1->exit_reached()) {
+			transition_time = 0.0f;
+			input = {};
+			hit_stop = 0.0f;
+			level1->stop_sounds(transition_fade_time);
+			if (!checkpoint_file.empty()) {
+				// save on entering level two
+				save_checkpoint(checkpoint_file, Checkpoint{.level = 2, .belly_contents = carried_contents()});
 			}
-			if (far_roar) far_roar->set_position(glm::vec3(big_fish.far_mouth(far_hinge(camera.center)), -far_roar_depth), elapsed);
-			cave.drop_ceiling_dust(view_left, view_left + camera.view_size.x, roar_amount(), elapsed);
-			if (warning_time >= warning_length) {
-				big_fish.reset_for_world(physics.bounds_min, physics.bounds_max);
-				big_fish.enter(big_fish.out_of_sight_x(view_left));
-				glm::vec3 at = glm::vec3(big_fish.mouth_position(), 0.0f);
-				near_roar = Sound::play_3D(*fish_roar_near, near_roar_volume, at, near_roar_reach);
-				presence = Sound::loop_3D(*presence_sound, 1.0f, at, presence_reach);
-			}
+		} else {
+			restart = level1->restart_requested(physics);
 		}
-		glm::vec3 at = glm::vec3(big_fish.mouth_position(), 0.0f);
-		if (presence) presence->set_position(at, elapsed);
-		if (near_roar) near_roar->set_position(at, elapsed);
-		if (charge_roar) charge_roar->set_position(at, elapsed);
+	} else if (test_level) {
+		restart = test_level->restart_requested();
+	} else if (level2) {
+		restart = level2->restart_requested();
 	}
-	{ // the deep water comes back only while the big fish is held up
-		bool held_up = big_fish.state == BigFish::Stunned;
-		if (ambient && held_up != was_held_up) ambient->set_volume(held_up ? 1.0f : ambient_quiet_volume, ambient_fade_up);
-		was_held_up = held_up;
-	}
-	// a jellyfish left behind goes dark once the big fish reaches it
-	if (!jelly_in_belly() && physics.bodies[jelly_body].active && big_fish.state != BigFish::Waiting && big_fish.teeth_x() > jelly_position().x) {
-		jelly_light = std::max(0.0f, jelly_light - elapsed / jelly_fade_time);
-		if (jelly_light <= 0.0f) physics.bodies[jelly_body].active = false;
-	}
-	float target_brightness = 1.0f;
-	if (big_fish.state != BigFish::Waiting) target_brightness = 0.65f;
-	else if (warning_time >= 0.0f) target_brightness = 1.0f - 0.45f * warning_amount();
-	scene_brightness += (target_brightness - scene_brightness) * (1.0f - std::exp(-elapsed / 1.2f));
+	if (restart) {
+		//keep this mode alive until update returns after replacing it
+		std::shared_ptr<Mode> const keep = shared_from_this();
 
-	{ // charge when the small fish gets too close, kill it when the jaws slam
-		auto &fish = physics.bodies[fish_body];
-		glm::vec3 at = glm::vec3(big_fish.mouth_position(), 0.0f);
-		if (fish.active && !escaped && big_fish.in_reach(fish.position)) {
-			big_fish.charge();
-			// starts quiet and gets louder
-			charge_roar = Sound::play_3D(*charge_sound, charge_roar_start_volume, at, near_roar_reach);
-			charge_roar->set_volume(near_roar_volume, charge_roar_fade_in);
+		// remember where the fish last solved a puzzle
+		Checkpoint checkpoint = level2 ? level2->puzzle_progress() : Checkpoint{};
+
+		//recover unused items on respawn
+		std::optional<Body2D> belly = level2 ? carried_contents() : entry_belly_contents;
+		const bool jelly_nearby = level2 && level2->has_jelly();
+		const bool key_in_cave = level2 && belly && belly->kind == Body2D::Key &&
+			(!level2->tunnel_finished() || level2->inside_tunnel(physics.bodies[fish_body].position));
+
+		// return the cave key and release the jellyfish
+		if (key_in_cave || (jelly_nearby && belly && belly->kind == Body2D::Jelly)) {
+			belly.reset();
 		}
-		// pinned mid charge
-		if (charge_roar && big_fish.state == BigFish::Stunned) {
-			charge_roar->stop(charge_roar_fade_out);
-			charge_roar = nullptr;
-		}
-		if (big_fish.slammed) {
-			// no bite is heard once you're out
-			if (!escaped) Sound::play_3D(*chomp_sound, 1.0f, at, roar_reach);
-			if (charge_roar) charge_roar->stop();
-			charge_roar = nullptr;
-			if (fish.active && !escaped && big_fish.in_mouth(fish.position)) {
-				//being caught starts the death fade
-				fish.active = false;
-				if (ambient) ambient->set_volume(0.0f, death_fade_time);
-				if (presence) presence->stop(death_fade_time);
-				stop_roars(death_fade_time);
-			}
-		}
+
+		// return to the last completed puzzle
+		checkpoint.belly_contents = belly;
+		checkpoint.jelly_nearby = jelly_nearby;
+		const std::shared_ptr<PlayMode> next = std::make_shared<PlayMode>(level_id, checkpoint, checkpoint_file,
+			display_gain, developer_mode);
+
+		// remember what caught the fish last time
+		if (level2) next->level2->remember_hint_deaths(*level2);
+
+		// keep an unfinished save across a death
+		next->pending_save = pending_save;
+		next->save_retry_remaining = save_retry_remaining;
+		next->saved_puzzles = saved_puzzles;
+		Mode::set_current(next);
 	}
-
-	{ //fade between tutorial hints
-		char const *wanted = wanted_hint();
-		float step = elapsed / hint_fade_time;
-		hint_amount = wanted == shown_hint ? std::min(1.0f, hint_amount + step) : std::max(0.0f, hint_amount - step);
-		if (hint_amount <= 0.0f) shown_hint = wanted;
-	}
-
-	if (physics.bodies[fish_body].active && physics.bodies[fish_body].position.x > cave.exit_x) escaped = true;
-	if (!physics.bodies[fish_body].active || escaped) end_time += elapsed;
-
-	// start over a moment after being eaten. escaping ends the game, so it never starts over
-	constexpr float RestartDelay = 3.0f;
-	if (!physics.bodies[fish_body].active && end_time > RestartDelay) {
-		// keep this mode alive until update returns, since replacing it frees it.
-		// based on https://en.cppreference.com/w/cpp/memory/enable_shared_from_this
-		std::shared_ptr< Mode > keep = shared_from_this();
-		Mode::set_current(std::make_shared< PlayMode >());
-	}
-}
-
-bool PlayMode::jelly_in_belly() const {
-	return carried_body && *carried_body == jelly_body;
-}
-
-glm::vec2 PlayMode::jelly_position() const {
-	//let the jellyfish drift around its position
-	return physics.bodies[jelly_body].position + glm::vec2(0.18f * std::sin(clock * 0.3f), 0.25f * std::sin(clock * 0.65f));
-}
-
-char const *PlayMode::wanted_hint() const {
-	auto const &fish = physics.bodies[fish_body];
-	if (!fish.active || escaped) return nullptr;
-	if (!has_swum) return "WASD to swim";
-	if (carried_body) return has_spat ? nullptr : "Press Space to spit";
-	if (has_sucked) return nullptr;
-	for (size_t i = 0; i < physics.bodies.size(); ++i) {
-		auto const &body = physics.bodies[i];
-		if (i != fish_body && body.active && glm::length(body.position - fish.position) < suck_hint_range) return "Hold Space to suck";
-	}
-	return nullptr;
-}
-
-float PlayMode::warning_amount() const {
-	if (warning_time < 0.0f) return 0.0f;
-	return std::clamp((warning_time - warning_quiet) / (warning_length - warning_quiet), 0.0f, 1.0f);
-}
-
-float PlayMode::roar_amount() const {
-	if (escaped || !physics.bodies[fish_body].active) return 0.0f;
-	auto envelope = [&](float begin, float end) {
-		if (warning_time <= begin || warning_time >= end) return 0.0f;
-		return std::min(1.0f, std::min((warning_time - begin) / 0.25f, (end - warning_time) / 0.6f));
-	};
-	return std::max(envelope(far_begin, far_roar_end), envelope(warning_length, near_roar_end));
-}
-
-bool PlayMode::far_passing() const {
-	float passing_time = (far_start - far_end) / far_speed;
-	return warning_time >= far_begin && warning_time < far_begin + passing_time;
-}
-
-glm::vec2 PlayMode::far_hinge(glm::vec2 const &view_center) const {
-	return glm::vec2(view_center.x + far_start - far_speed * (warning_time - far_begin), far_height);
 }
 
 void PlayMode::update_interaction() {
@@ -356,6 +396,7 @@ void PlayMode::update_interaction() {
 		auto const &body = physics.bodies[i];
 		if (i == fish_body || !body.active || body.inverse_mass <= 0.0f) continue;
 		glm::vec2 offset = body.position - mouth;
+		offset.x -= glm::clamp(offset.x, -body.half_segment, body.half_segment);
 		float distance = glm::length(offset);
 		// dot(offset, facing) is distance times the cosine of the angle to the body
 		bool in_cone = glm::dot(offset, facing) >= distance * cone_cos;
@@ -373,7 +414,9 @@ void PlayMode::update_interaction() {
 		body.player_spat = false;
 		carried_body = target;
 		state = FishState::Fat;
-		has_sucked = true;
+		if (level1) {
+			level1->has_sucked = true;
+		}
 	} else {
 		// pull with the same strength at any distance
 		body.add_force((mouth - body.position) * (suction_force / nearest_distance));
@@ -384,18 +427,36 @@ void PlayMode::spit() {
 	if (!carried_body) return;
 	auto const &fish = physics.bodies[fish_body];
 	auto &body = physics.bodies[*carried_body];
-	// place it past the mouth, inside the level
-	body.position = fish.position + facing * (fish.radius + body.radius + spit_clearance);
-	body.position = glm::clamp(body.position, physics.bounds_min + body.radius, physics.bounds_max - body.radius);
+	glm::vec2 release = fish.position + facing * (fish.radius + body.radius + std::abs(facing.x) * body.half_segment + spit_clearance);
+	const glm::vec2 extent(body.radius + body.half_segment, body.radius);
+	release = glm::clamp(release, physics.bounds_min + extent, physics.bounds_max - extent);
+	//check the whole path out of the mouth, including the pipe's straight section
+	Body2D shot = body;
+	shot.position = fish.position;
+	shot.velocity = release - fish.position;
+	float travel = 1.0f;
+	for (StaticBox2D const &wall : physics.obstacles) {
+		const glm::vec2 reach(body.half_segment, 0.0f);
+		const StaticBox2D box{wall.min - reach, wall.max + reach};
+		glm::vec2 offset = shot.position - glm::clamp(shot.position, box.min, box.max);
+		//keep holding a large item if there is no room to release it
+		if (glm::dot(offset, offset) < body.radius * body.radius - 0.00001f) return;
+		glm::vec2 contact;
+		travel = std::min(travel, hit_time(shot, box, 1.0f, &contact));
+	}
+	body.position = shot.position + shot.velocity * travel;
 	body.velocity = body.kind == Body2D::Jelly ? glm::vec2(0.0f) : fish.velocity;
 	body.force = glm::vec2(0.0f);
 	body.active = true;
-	body.player_spat = body.kind == Body2D::Rock;
+	body.player_spat = body.kind == Body2D::Rock || body.kind == Body2D::Key || body.kind == Body2D::Keycard ||
+		body.kind == Body2D::Pipe || body.kind == Body2D::Pearl || body.kind == Body2D::Trash;
 	// the jellyfish floats where it is released
-	if (body.kind == Body2D::Rock) body.apply_impulse(facing * spit_impulse);
+	if (body.player_spat) body.apply_impulse(facing * spit_impulse);
 	carried_body.reset();
 	state = FishState::Normal;
-	has_spat = true;
+	if (level1) {
+		level1->has_spat = true;
+	}
 	// so holding space after a spit doesn't suck the rock straight back
 	input.suppress_suction = input.space;
 }
@@ -412,92 +473,67 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 	GLsizei height = std::max(1, int(camera.view_size.y * scale));
 	glViewport((int(drawable_size.x) - width) / 2, (int(drawable_size.y) - height) / 2, width, height);
 	glm::vec2 const &render_view = camera.view_size;
-	glm::vec2 view_center = camera.center - big_fish.shake() + cave.shake();
+	glm::vec2 view_center = camera.center;
+	if (level1) view_center = level1->shaken_center(camera.center, physics);
+	else if (level2) view_center = camera.constrain(camera.center + level2->arrival_shake(), camera_bounds_min(), physics.bounds_max);
 	glm::vec2 half_view = 0.5f * render_view;
-	{ //shake the camera during rockfalls and roars
-		constexpr float RumbleSize = 0.25f;
-		// the rumble eases off over its last moments
-		constexpr float RumbleFade = 0.3f;
-		constexpr float TrembleSize = 0.08f;
-		float amount = RumbleSize * std::min(1.0f, rumble / RumbleFade);
-		amount += TrembleSize * roar_amount();
-		view_center += amount * glm::vec2(std::sin(clock * 67.0f), std::cos(clock * 53.0f));
-	}
 	//keep horizontal shake inside the entrance and exit
 	view_center.x = camera.constrain(view_center, physics.bounds_min, physics.bounds_max).x;
+	if (level2 && level2->ending_started()) view_center.x = std::min(view_center.x, level2->ending_frame().x);
 	glm::mat4 world_to_clip = glm::ortho(view_center.x - half_view.x, view_center.x + half_view.x,
 		view_center.y - half_view.y, view_center.y + half_view.y);
 
-	//fade the player's lights after it is caught
-	constexpr float EyeOutTime = 0.15f;
-	float eye = physics.bodies[fish_body].active ? 1.0f : std::max(0.0f, 1.0f - end_time / EyeOutTime);
-	{ // lights stay at their positions in the cave
-		constexpr glm::vec2 GlowRadius = glm::vec2(5.5f, 4.0f);
-
-		Water::Look &look = water_look;
-		look.glows.clear();
-		look.blockers.clear();
-		look.view_min = view_center - half_view;
-		look.view_max = view_center + half_view;
-		for (glm::vec3 const &spot : cave.light_spots) {
-			if (std::abs(spot.x - view_center.x) < half_view.x + 3.0f * GlowRadius.x) look.glows.push_back(spot);
-		}
-		glm::vec3 jelly_source(0.0f);
-		if (jelly_in_belly() || physics.bodies[jelly_body].active) {
-			glm::vec2 position = jelly_in_belly() ? physics.bodies[fish_body].position : jelly_position();
-			float strength = jelly_light * (jelly_glow + jelly_glow_pulse * std::sin(clock * 1.3f));
-			if (jelly_in_belly()) strength *= eye;
-			jelly_source = glm::vec3(position, strength);
-		}
-		if (std::abs(jelly_source.x - view_center.x) < half_view.x + 3.0f * GlowRadius.x) look.glows.push_back(jelly_source);
-		sprites.set_jelly_light(jelly_source);
-		for (StaticBox2D const &box : cave.light_blockers) look.blockers.emplace_back(box.min, box.max);
-		look.glow_radius = GlowRadius;
-		look.brightness = scene_brightness;
-		look.time = clock;
-		look.bubble_columns = {
-			glm::vec3(cave.first_wall.x - 17.0f, physics.bounds_min.y - 1.5f, physics.bounds_max.y + 2.0f),
-			glm::vec3(cave.hanging_rock.center.x + 6.0f, physics.bounds_min.y - 1.5f, physics.bounds_max.y + 2.0f),
-			glm::vec3(cave.last_wall.x - 4.0f, physics.bounds_min.y - 1.5f, physics.bounds_max.y + 2.0f)
-		};
-		sprites.set_look(look);
-		water.begin(look);
+	water_look.view_min = view_center - half_view;
+	water_look.view_max = view_center + half_view;
+	glm::vec3 jelly_light(0.0f);
+	if (level1) {
+		jelly_light = level1->prepare_water(water_look, physics, carried_body, view_center, render_view);
+	} else if (test_level) {
+		test_level->prepare_water(water_look, physics);
+	} else if (level3) {
+		jelly_light = level3->prepare_water(water_look, physics, fish_body, carried_body);
+	} else {
+		jelly_light = level2->prepare_water(water_look, physics, fish_body, carried_body);
 	}
+	sprites.set_jelly_light(jelly_light);
+	sprites.set_look(water_look);
+	water.begin(water_look);
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_CULL_FACE); // a horizontal flip reverses the quad winding
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-	{ // two rock layers scroll at different speeds behind the fish
-		float middle_y = 0.5f * (physics.bounds_min.y + physics.bounds_max.y);
-		auto draw_layer = [&](SpriteTexture const &texture, float parallax, float height, float fade, uint8_t alpha) {
-			height = std::max(height, corridor_height + 4.0f);
-			float width = height * float(texture.pixel_size.x) / float(texture.pixel_size.y);
-			glm::vec2 origin(view_center.x * (1.0f - parallax), middle_y);
-			int first = int(std::floor((view_center.x - half_view.x - origin.x) / width));
-			int last = int(std::floor((view_center.x + half_view.x - origin.x) / width));
-			for (int i = first; i <= last; ++i) {
-				sprites.draw(texture, world_to_clip, origin + glm::vec2((float(i) + 0.5f) * width, 0.0f),
-					glm::vec2(width + 0.03f, height), 0.0f, i % 2 != 0,
-					glm::u8vec4(255, 255, 255, alpha), fade, DrawSprites::Background);
-			}
-		};
-		draw_layer(background_texture, 0.12f, 28.0f, 0.72f, 255);
-		draw_layer(cavern_texture, 0.28f, 34.0f, 0.45f, 55);
+	int level = 1;
+	if (level1) level = 1;
+	else if (level2) level = 2;
+	else if (level3) level = 3;
+
+	glm::vec2 background_min = physics.bounds_min;
+	if (level2) background_min.y = level2->surface_y();
+	background.draw(sprites, world_to_clip, view_center, render_view, background_min, physics.bounds_max, level);
+	if (level2) {
+		StaticBox2D pit = level2->pit_bounds();
+		background.draw_pit(sprites, world_to_clip, pit.min, pit.max);
 	}
-	if (far_passing()) big_fish.draw_far(sprites, world_to_clip, far_hinge(view_center));
+	if (test_level) test_level->draw_backdrop(world_to_clip);
+	if (level1) {
+		level1->draw_distant(sprites, world_to_clip, view_center);
+	}
 	water.haze();
-	if (physics.bodies[jelly_body].active) {
-		float pulse = 1.0f + 0.035f * std::sin(clock * 1.3f);
-		sprites.draw(jellyfish_texture, world_to_clip, jelly_position(), glm::vec2(1.8f * pulse, 2.15f / pulse),
-			0.04f * std::sin(clock * 0.4f), false, glm::u8vec4(175, 185, 190, uint8_t(165.0f * jelly_light)), 0.0f, DrawSprites::Emissive);
+	if (level1) {
+		level1->draw(sprites, world_to_clip, physics);
+	} else if (test_level) {
+		test_level->draw(sprites, world_to_clip, physics);
+	} else if (level3) {
+		level3->draw(sprites, world_to_clip, physics);
+	} else {
+		level2->draw(sprites, world_to_clip, physics);
 	}
 
 	//scale artwork to the requested height without stretching it
 	auto sprite_size = [](SpriteTexture const &texture, float height) {
 		return glm::vec2(height * float(texture.pixel_size.x) / float(texture.pixel_size.y), height);
 	};
-	cave.draw(sprites, world_to_clip);
 
 	// the rock art fills about 83 percent of its png, so this makes the drawn rock match its radius
 	constexpr float RockArtFill = 0.83f;
@@ -508,59 +544,51 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 		}
 	}
 	auto const &fish = physics.bodies[fish_body];
+
 	// the fish png faces right, so flip it when swimming left
 	const bool flip_x = std::abs(fish_visual_angle) > glm::radians(90.0f);
 	const float angle = flip_x ? fish_visual_angle - std::copysign(glm::radians(180.0f), fish_visual_angle) : fish_visual_angle;
-	SpriteTexture const &current_fish_texture = jelly_in_belly() ? fat_glow_texture : state == FishState::Fat ? fat_texture
+	SpriteTexture const &current_fish_texture = (carried_body && physics.bodies[*carried_body].kind == Body2D::Jelly) ? fat_glow_texture : state == FishState::Fat ? fat_texture
 		: state == FishState::Kirby ? kirby_texture : fish_texture;
 	glm::vec2 fish_size = sprite_size(current_fish_texture, fish_height);
-	if (fish.active) sprites.draw(current_fish_texture, world_to_clip, fish.position, fish_size, angle, flip_x,
-		glm::u8vec4(255), 0.0f, DrawSprites::Player);
-	big_fish.draw(sprites, world_to_clip);
-	cave.draw_over_big_fish(sprites, world_to_clip);
-	water.finish();
+
+	if (fish.active || (test_level && test_level->show_dead_fish()) || (level2 && level2->show_dead_fish())) {
+		sprites.draw(current_fish_texture, world_to_clip, fish.position, fish_size, angle, flip_x,
+			glm::u8vec4(255), 0.0f, DrawSprites::Player);
+	}
+	
+	if (level2) level2->draw_grip(world_to_clip);
+	if (level1) {
+		level1->draw_foreground(sprites, world_to_clip);
+	}
+	water.finish(display_gain);
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-	{ // fades in from black at the start, and out to black after being eaten
-		float black = 1.0f - std::min(1.0f, clock / fade_in_time);
-		if (!fish.active) black = std::max(black, std::min(1.0f, end_time / death_fade_time));
-		if (black > 0.0f) {
-			sprites.draw(cave_texture, world_to_clip, view_center, render_view, 0.0f, false, glm::u8vec4(0x00, 0x00, 0x00, uint8_t(255.0f * black)));
-		}
+	if (level1) {
+		level1->draw_overlay(sprites, world_to_clip, physics, view_center, render_view);
+	} else if (level2 && level2->visible_hint() != Hint::None) {
+		// show hints if there is one needed
+		draw_puzzle_hint(level2->visible_hint(), world_to_clip, fish.position, view_center, render_view);
 	}
 
-	//center text on the requested position
-	auto draw_centered_text = [&](char const *text, glm::vec2 const &center, float text_height, glm::u8vec4 const &color) {
-		DrawLines lines(world_to_clip);
-		glm::vec3 text_end;
-		lines.draw_text(text, glm::vec3(0.0f), glm::vec3(text_height, 0.0f, 0.0f), glm::vec3(0.0f, text_height, 0.0f), color, &text_end);
-		glm::vec3 shift = glm::vec3(center - 0.5f * glm::vec2(text_end.x, text_height), 0.0f);
-		for (DrawLines::Vertex &vertex : lines.attribs) vertex.Position += shift;
-	};
-
-	if (shown_hint && hint_amount > 0.0f) { // over the small fish, or under it if the ceiling or the jellyfish is in the way
-		constexpr float ViewMargin = 5.0f;
-		constexpr glm::vec2 JellyClearance = glm::vec2(5.5f, 2.0f);
-		float above = fish.position.y + hint_above_fish;
-		glm::vec2 to_jelly = glm::abs(jelly_position() - glm::vec2(fish.position.x, above));
-		bool jelly_in_way = physics.bodies[jelly_body].active && to_jelly.x < JellyClearance.x && to_jelly.y < JellyClearance.y;
-		float y = above + hint_height < view_center.y + half_view.y && !jelly_in_way ? above : fish.position.y - hint_above_fish;
-		float x = std::clamp(fish.position.x, view_center.x - half_view.x + ViewMargin, view_center.x + half_view.x - ViewMargin);
-		draw_centered_text(shown_hint, glm::vec2(x, y), hint_height, glm::u8vec4(0xc8, 0xd2, 0xd6, uint8_t(255.0f * hint_amount)));
+	float fade = 0.0f;
+	if (transition_time >= 0.0f) {
+		fade = transition_time / transition_fade_time;
+	} else if (level2) {
+		fade = level2->fade_amount();
+	} else if (test_level) {
+		fade = test_level->fade_amount();
 	}
+	if (level2 && level2->ending_started() && fish.active) {
+		float white = level2->exit_light(fish.position);
 
-	if (escaped) { // fade to black, then the text
-		constexpr float FadeTime = 2.0f;
-		constexpr float TextFadeTime = 1.0f;
-		constexpr float TextHeight = 1.5f;
-		float fade = std::min(1.0f, end_time / FadeTime);
-		float text_fade = std::clamp((end_time - FadeTime) / TextFadeTime, 0.0f, 1.0f);
-		// the cave png tinted black covers the whole view
-		sprites.draw(cave_texture, world_to_clip, view_center, render_view, 0.0f, false, glm::u8vec4(0x00, 0x00, 0x00, uint8_t(255.0f * fade)));
-
-		draw_centered_text("You Escaped", view_center, TextHeight, glm::u8vec4(0xff, 0xff, 0xff, uint8_t(255.0f * text_fade)));
+		if (level2->exit_reached()) white = glm::mix(0.8f, 1.0f, std::clamp(fade, 0.0f, 1.0f));
+		level2->draw_exit_fade(sprites, world_to_clip, view_center, render_view, white);
+	} else {
+		background.draw_fade(sprites, world_to_clip, view_center, render_view, fade, level);
 	}
+	if (level3) level3->draw_overlay(sprites, world_to_clip, view_center, render_view);
 
 	glDisable(GL_BLEND);
 	glViewport(0, 0, drawable_size.x, drawable_size.y);
