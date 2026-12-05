@@ -1256,7 +1256,7 @@ glm::vec2 Level2::arrival_shake() const {
 	const float strength = shake_strength * std::min({1.0f, rise, fade});
 
 	// keep the camera shaking throughout the chase
-	const float chase = big_fish.state == BigFish::Waiting || finale_started ? 0.0f : std::min(big_fish.time / 0.25f, 1.0f);
+	const float chase = big_fish.state == BigFish::Waiting || (finale_started && big_fish.state != BigFish::Held) ? 0.0f : (finale_started ? std::min(grab_time / 0.25f, 1.0f) : std::min(big_fish.time / 0.25f, 1.0f));
 	return (strength + BigFish::arrival_shake_size * chase) * glm::vec2(std::sin(clock * 67.0f), std::cos(clock * 53.0f))
 		- big_fish.shake();
 }
