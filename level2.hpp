@@ -31,6 +31,8 @@ struct Level2 {
 	float surface_y() const { return seafloor_y; }
 	float camera_floor(float x) const;
 	float pit_reveal(glm::vec2 const &position) const;
+	float tunnel_reveal(glm::vec2 const &position) const;
+	glm::vec2 tunnel_focus() const { return tunnel_entrance - glm::vec2(0.0f, 12.0f); }
 	glm::vec2 pit_focus() const { return pit_center + glm::vec2(0.0f, 10.0f - chest_depth); }
 	StaticBox2D pit_bounds() const {
 		return {pit_center - glm::vec2(pit_half_width, pit_depth), pit_center + glm::vec2(pit_half_width, 0.0f)};
@@ -70,6 +72,15 @@ struct Level2 {
 	// for arrival of worm, could be reused for big fish and final combat
 	glm::vec2 arrival_shake() const;
 
+	// hints system
+	Hint visible_hint() const {
+		if (finale_started) return mouth_hint == MouthHint::Showing ? Hint::Mouth : Hint::None;
+		return puzzle.visible_hint();
+	}
+
+	float exit_light(glm::vec2 position) const;
+	void remember_hint_deaths(Level2 const &previous) { puzzle.hint_deaths = previous.puzzle.hint_deaths; }
+
 private:
 	//width and height of the swimming area
 	static constexpr float level_length = 320.0f;
@@ -97,6 +108,7 @@ private:
 		float shudder = 0.0f;
 	};
 	Seal pit_seal;
+	std::array<size_t, 3> pit_rocks{};
 	SpriteTexture column_textures[3];
 	Level1::Target column_targets[3];
 	size_t pit_obstacle_start = 0;
@@ -141,11 +153,13 @@ private:
 	 */
 	//distance from the cave's left end to the player's starting position
 	static constexpr float entrance_distance = 12.0f;
-	//place the tunnel's left edge at 1/3
+	//leave room for the clam and door before the tunnel
 	static constexpr float tunnel_start_fraction = 1.0f / 3.0f;
+	static constexpr float tunnel_offset = 18.0f;
 	//leave a return route beneath the tunnel
 	static constexpr float tunnel_width = level_length / 3.0f;
 	glm::vec2 tunnel_center{0.0f};
+	glm::vec2 tunnel_entrance{0.0f};
 	glm::vec2 tunnel_size{0.0f};
 	void setup_tunnel(UnderwaterPhysics &physics);
 	SpriteTexture tunnel_texture;
@@ -250,7 +264,7 @@ private:
 	float roar_length = 0.0f;
 	void update_big_fish(float elapsed, Body2D &player, Camera2D const &camera);
 	SpriteTexture door_wheel_texture;
-	static constexpr float door_height = 30.0f;
+	static constexpr float door_height = 14.0f;
 	static constexpr float wheel_radius = door_height * 0.17f; //include the handles
 	size_t wheel_body = 0;
 	static constexpr float wheel_turn_speed = 2.5f; //radians per second at full push
@@ -261,6 +275,13 @@ private:
 
 	Checkpoint progress{.level = 2};
 
+	/**
+	 * Big fish and its Mouth Puzzle
+	 */
+	void clear_chase_bank(UnderwaterPhysics &physics);
+	void start_mouth_puzzle(bool already_held);
+	enum class MouthHint { Waiting, Showing, Finished };
+	MouthHint mouth_hint = MouthHint::Waiting;
 	bool finale_started = false;
 	std::shared_ptr<Sound::PlayingSample> collapse_sound;
 	bool escaped = false;
@@ -287,7 +308,7 @@ private:
 	std::vector<FallingRock> falling_rocks;
 	float grab_time = -1.0f; // seconds since every arm gripped, negative before that
 	float next_rock_time = 0.0f;
-	static constexpr float rock_delay = 6.0f; //seconds between the grab and the first rock
+	static constexpr float rock_delay = 3.0f; //seconds between the grab and the first rock
 	static constexpr float rock_ramp_time = 6.0f; // rocks reach their fastest rate this long after they start
 	static constexpr glm::vec2 rock_interval{0.9f, 0.35f}; // seconds between rocks, first and fastest
 	static constexpr float rock_fade_time = 3.0f; // seconds a landed rock stays before it's gone

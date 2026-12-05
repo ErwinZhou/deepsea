@@ -1,5 +1,6 @@
 #pragma once
 #include "Camera2D.hpp"
+#include "Hints.hpp"
 #include "Checkpoint.hpp"
 #include "DrawSprites.hpp"
 #include "Tentacles.hpp"
@@ -22,11 +23,12 @@ struct Level2Puzzle {
 	void decorate(UnderwaterPhysics const &physics, std::mt19937 random, glm::vec2 tunnel_edges,
 		glm::vec2 door_center, std::array<StaticBox2D, 3> const &roofs);
 	void draw_decorations(DrawSprites const &sprites, glm::mat4 const &world_to_clip) const;
-	void check_puzzle_hits(UnderwaterPhysics &physics, Checkpoint *progress = nullptr);
+	void check_puzzle_hits(UnderwaterPhysics &physics, bool pit_open = true, Checkpoint *progress = nullptr);
+	
 	void update(float elapsed, UnderwaterPhysics &physics, size_t player_body, Camera2D const &camera, bool guard_active = true);
 	void restore(UnderwaterPhysics &physics, Body2D &fish, Checkpoint const &entry,
 		std::optional<size_t> carried);
-	void add_lights(Water::Look &look) const;
+	void add_lights(Water::Look &look, UnderwaterPhysics const &physics) const;
 	void draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, UnderwaterPhysics const &physics) const;
 	void draw_backdrop(glm::mat4 const &world_to_clip) const;
 	void draw_grip(glm::mat4 const &world_to_clip) const { tentacles.draw(world_to_clip, clock, true); }
@@ -39,7 +41,24 @@ struct Level2Puzzle {
 	//release the pearl when the arms leave the chest
 	void lose_pearl();
 
+	/**
+	 * Level 2 Puzzle Hints
+	 */
+	struct HintDeaths {
+		bool octopus = false;
+		bool clam = false;
+		bool worm = false;
+	} hint_deaths; // because the hints show up after the first death, so we track the reason
+
+	void update_hint(Body2D const &fish, StaticBox2D const &pit, glm::vec2 tunnel_entrance,
+		bool tunnel_finished, float elapsed);
+	Hint visible_hint() const { return hint_seconds_left > 0.0f ? nearby_hint : Hint::None; }
+
 private:
+	Hint nearby_hint = Hint::None;
+	float hint_seconds_left = 0.0f; // time left to read this hint
+
+
 	void drop_nearby_trash(UnderwaterPhysics &physics, glm::vec2 fish_position);
 
 	static constexpr float death_hold_time = 0.7f;

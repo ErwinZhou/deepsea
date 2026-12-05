@@ -82,8 +82,7 @@ struct BigFish {
 	static constexpr float arrival_shake_size = 0.08f;
 
 	//keep the jaws open while the octopus holds them
-	void hold_open();
-	void hold_open(float passage_y);
+	void hold_open(glm::vec2 passage, bool already_held);
 	//attachment point along either jaw
 	glm::vec2 tentacle_point(bool upper, float along) const;
 private:

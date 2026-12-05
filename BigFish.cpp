@@ -252,17 +252,24 @@ bool BigFish::swimming() const {
 	return state == Normal || state == Charging;
 }
 
-void BigFish::hold_open() {
-	held_mouth_x = mouth_position().x;
-	base_y = position.y;
-	timer = 0.0f;
-	state = Held;
-	turn_speed = 0.0f;
-}
+void BigFish::hold_open(glm::vec2 passage, bool already_held) {
+	// restore the open jaws facing the pit
+	if (already_held) {
+		direction = -1.0f;
+		jaw = WidestClosed;
+		angle = 0.0f;
+		position.y = passage.y - PassageY * size;
+	}
 
-void BigFish::hold_open(float passage_y) {
-	hold_open();
-	base_y = passage_y - PassageY * size;
+	// keep the mouth above the pit
+	position.x += passage.x - mouth_position().x;
+	held_mouth_x = mouth_position().x;
+	base_y = passage.y - PassageY * size;
+
+	// stop turning while the arms hold the jaws
+	state = Held;
+	timer = 0.0f;
+	turn_speed = 0.0f;
 }
 
 bool BigFish::in_reach(glm::vec2 const &point) const {

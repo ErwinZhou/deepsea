@@ -9,7 +9,8 @@ static constexpr float diagonal_pipe_lip = 0.66f;
 static constexpr float big_pipe_lip = 0.43f;
 
 static constexpr float ClamWarningTime = 0.8f;
-static constexpr float ClamClosedTime = 1.5f;
+static constexpr float ClamCloseDistance = 3.0f;
+static constexpr float ClamOpenDistance = 5.0f;
 static constexpr float PipeAngle = -0.7853982f;
 
 static Load<Sound::Sample> capture_sound(LoadTagDefault, []() -> Sound::Sample const * {
@@ -130,6 +131,7 @@ void Level2Puzzle::decorate(UnderwaterPhysics const &physics, std::mt19937 rando
 		const float right = std::max(x, mouth.x) + 2.5f;
 		if ((left <= tunnel_edges.y && right >= tunnel_edges.x) ||
 			(left <= chest_center.x + 11.0f && right >= chest_center.x - 11.0f) ||
+			(left <= door_center.x + 10.0f && right >= clam_center.x - 8.0f) ||
 			mouth.y + 1.0f >= roof_at(mouth.x) || left < physics.bounds_min.x || right > physics.bounds_max.x) {
 			continue;
 		}
@@ -170,7 +172,8 @@ void Level2Puzzle::draw_decorations(DrawSprites const &sprites, glm::mat4 const 
 		const float lip = pipe.large ? big_pipe_lip * pipe.size.y : diagonal_pipe_lip * pipe.size.x;
 		const glm::vec2 center = pipe.mouth - lip * pipe.direction;
 		sprites.draw(pipe.large ? big_pipe_texture : pipe_texture, world_to_clip, center, pipe.size,
-			pipe.angle + (pipe.large ? 0.0f : PipeAngle), false, glm::u8vec4(255), 0.0f, DrawSprites::LightOnly);
+			pipe.angle + (pipe.large ? 0.0f : PipeAngle), false, glm::u8vec4(255), 0.0f,
+			pipe.large ? DrawSprites::Pillar : DrawSprites::LightOnly);
 	}
 
 	// keep loose trash behind the swimming fish
@@ -181,7 +184,7 @@ void Level2Puzzle::draw_decorations(DrawSprites const &sprites, glm::mat4 const 
 	}
 }
 
-void Level2Puzzle::check_puzzle_hits(UnderwaterPhysics &physics, Checkpoint *progress) {
+void Level2Puzzle::check_puzzle_hits(UnderwaterPhysics &physics, bool pit_open, Checkpoint *progress) {
 	auto hits = [](Body2D const &body, StaticBox2D const &target) {
 		if (!body.active || !body.player_spat) return false;
 		glm::vec2 offset = body.position - glm::clamp(body.position, target.min, target.max);
@@ -210,7 +213,8 @@ void Level2Puzzle::check_puzzle_hits(UnderwaterPhysics &physics, Checkpoint *pro
 			progress->finish_puzzle(Level2Checkpoint::Clam);
 		}
 	}
-	const bool pit_open = !progress || (progress->puzzle_flags & Checkpoint::pit_open) != 0;
+
+	// let the octopus grab the pearl
 	if (pit_open && !tentacles_distracted && pearl.active && pearl.player_spat &&
 		tentacles.touches(pearl.position, pearl.radius, clock)) {
 		pearl.active = false;
@@ -220,6 +224,7 @@ void Level2Puzzle::check_puzzle_hits(UnderwaterPhysics &physics, Checkpoint *pro
 		tentacles.distract(held_pearl);
 
 		if (progress) {
+			progress->puzzle_flags |= Checkpoint::pit_open;
 			progress->finish_puzzle(Level2Checkpoint::Octopus);
 		}
 	}
@@ -258,13 +263,13 @@ void Level2Puzzle::update(float elapsed, UnderwaterPhysics &physics, size_t play
 	Body2D &fish = physics.bodies[player_body];
 	StaticBox2D mouth{clam_center + clam_height * glm::vec2(-0.36f, -0.27f),
 		clam_center + clam_height * glm::vec2(0.36f, 0.0f)};
-	bool in_mouth = glm::distance(fish.position, glm::clamp(fish.position, mouth.min, mouth.max)) < fish.radius;
+	float distance = glm::distance(fish.position, glm::clamp(fish.position, mouth.min, mouth.max)) - fish.radius;
 	if (!clam_wedged) {
-		if (clam_time < 0.0f && fish.active && in_mouth) clam_time = 0.0f;
+		if (clam_time < 0.0f && fish.active && distance <= ClamCloseDistance) clam_time = 0.0f;
+		//leave a little space between closing and opening so it does not flicker at the edge
+		if (distance >= ClamOpenDistance) clam_time = -1.0f;
 		if (clam_time >= 0.0f) {
-			clam_time += elapsed;
-			if (clam_time >= ClamWarningTime && in_mouth) fish.active = false;
-			if (clam_time > ClamWarningTime + ClamClosedTime) clam_time = -1.0f;
+			clam_time = std::min(clam_time + elapsed, ClamWarningTime);
 		}
 	}
 	if (clam_wedged) wedge_time += elapsed;
@@ -275,6 +280,8 @@ void Level2Puzzle::update(float elapsed, UnderwaterPhysics &physics, size_t play
 	if (!tentacles_departed) {
 		tentacles.update(elapsed, fish.position, fish.active && !chest_open && in_view && guard_active);
 		tentacles.push_fish(fish, clock);
+
+		if (tentacles.holding_fish()) hint_deaths.octopus = true; // remembered being killed by octopus so show hints next time
 	}
 	if (!fish.active && death_time == 0.0f) {
 		Sound::play_3D(*capture_sound, 0.3f, glm::vec3(fish.position, 0.0f), 18.0f);
@@ -427,10 +434,16 @@ bool Level2Puzzle::show_dead_fish() const {
 	return tentacles.holding_fish() && death_time < capture_hold_time + death_fade_time;
 }
 
-void Level2Puzzle::add_lights(Water::Look &look) const {
+void Level2Puzzle::add_lights(Water::Look &look, UnderwaterPhysics const &physics) const {
 	for (unsigned i = 0; i < coral_count; ++i) {
 		glm::vec2 outward = i == 0 ? glm::vec2(0.0f, 1.0f) : glm::vec2(i == 2 ? -1.0f : 1.0f, 0.0f);
 		look.glows.emplace_back(coral_positions[i] + outward, i == 0 ? 1.6f : 0.8f);
+	}
+	const Body2D &pearl = physics.bodies[pearl_body];
+	if (tentacles_distracted) {
+		look.glows.emplace_back(held_pearl, 0.22f);
+	} else if (pearl.active || (!clam_wedged && clam_time < ClamWarningTime)) {
+		look.glows.emplace_back(pearl.position, 0.22f);
 	}
 	glm::vec2 center = 0.5f * (look.view_min + look.view_max);
 	std::stable_sort(look.glows.begin(), look.glows.end(), [&](glm::vec3 const &a, glm::vec3 const &b) {
@@ -463,15 +476,15 @@ void Level2Puzzle::draw(DrawSprites const &sprites, glm::mat4 const &world_to_cl
 		constexpr float seam = 0.46f;
 		float settle = 0.2f * glm::smoothstep(0.0f, 0.35f, wedge_time);
 		sprites.draw(clam_open_texture, world_to_clip, clam_center + glm::vec2(0.0f, 0.5f * seam * clam_height - settle),
-			glm::vec2(clam_height, (1.0f - seam) * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone,
+			glm::vec2(clam_height, (1.0f - seam) * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged,
 			glm::vec4(0.0f, seam, 1.0f, 1.0f));
 		sprites.draw(clam_open_texture, world_to_clip, clam_center + glm::vec2(0.0f, (seam - 1.0f) * 0.5f * clam_height),
-			glm::vec2(clam_height, seam * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone,
+			glm::vec2(clam_height, seam * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged,
 			glm::vec4(0.0f, 0.0f, 1.0f, seam));
 	} else {
 		sprites.draw(closed ? clam_closed_texture : clam_open_texture, world_to_clip,
 			clam_center + glm::vec2(0.0f, 0.5f * (height - clam_height)), glm::vec2(clam_height, height),
-			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	Body2D const &pipe = physics.bodies[pipe_body];
 	if (pipe.active || clam_wedged) {
@@ -482,42 +495,42 @@ void Level2Puzzle::draw(DrawSprites const &sprites, glm::mat4 const &world_to_cl
 			//the front lip hides the lower end of the prop between the shells
 			constexpr float lip = 0.30f;
 			sprites.draw(clam_open_texture, world_to_clip, clam_center + glm::vec2(0.0f, (lip - 1.0f) * 0.5f * clam_height),
-				glm::vec2(clam_height, lip * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone,
+				glm::vec2(clam_height, lip * clam_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged,
 				glm::vec4(0.0f, 0.0f, 1.0f, lip));
 		}
 	}
 	Body2D const &pearl = physics.bodies[pearl_body];
 	if (pearl.active || (!clam_wedged && !closed)) {
 		sprites.draw(pearl_texture, world_to_clip, pearl.position, glm::vec2(1.6f),
-			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	if (!tentacles_departed) tentacles.draw(world_to_clip, clock);
 	if (chest_open) {
 		//lift the lid using the top half of the chest art
 		constexpr float seam = 0.45f;
 		sprites.draw(chest_texture, world_to_clip, chest_center + glm::vec2(0.0f, (seam - 1.0f) * 0.5f * chest_height),
-			glm::vec2(chest_height, seam * chest_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone,
+			glm::vec2(chest_height, seam * chest_height), 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged,
 			glm::vec4(0.0f, 0.0f, 1.0f, seam));
 		sprites.draw(chest_texture, world_to_clip, chest_center + glm::vec2(-0.55f, 0.5f * seam * chest_height + 0.85f),
-			glm::vec2(chest_height, (1.0f - seam) * chest_height), 0.23f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone,
+			glm::vec2(chest_height, (1.0f - seam) * chest_height), 0.23f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged,
 			glm::vec4(0.0f, seam, 1.0f, 1.0f));
 	} else {
 		sprites.draw(chest_texture, world_to_clip, chest_center, glm::vec2(chest_height),
-			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	if (tentacles_distracted) {
 		sprites.draw(pearl_texture, world_to_clip, held_pearl, glm::vec2(1.6f),
-			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	Body2D const &card = physics.bodies[card_body];
 	if (card.active) {
 		sprites.draw(keycard_texture, world_to_clip, card.position, glm::vec2(1.85f),
-			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+			0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	bool unlocked = machine_time >= 0.0f;
 	sprites.draw(unlocked ? scanner_unlocked_texture : scanner_locked_texture,
 		world_to_clip, scanner_center, glm::vec2(scanner_height),
-		0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Stone);
+		0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 }
 
 float Level2Puzzle::fade_amount() const {
@@ -548,4 +561,50 @@ void Level2Puzzle::lose_pearl() {
 	tentacles_distracted = false;
 	tentacles_departed = true;
 	tentacles.release_pearl();
+}
+
+void Level2Puzzle::update_hint(Body2D const &fish, StaticBox2D const &pit, glm::vec2 tunnel_entrance,
+	bool tunnel_finished, float elapsed) {
+	const float pit_depth = pit.max.y - pit.min.y;
+	const float quarter_depth = 0.25f * pit_depth; // one quarter below the pit entrance
+	constexpr float hint_depth = 8.0f; // distance below the pit entrance
+	constexpr float clam_radius = 14.0f; // leave space outside the open shell
+	constexpr float tunnel_radius = 5.0f; // distance from the tunnel opening
+	constexpr float chest_hint_range = 4.0f; // distance from the outside of the chest
+	constexpr float read_time = 20.0f; // seconds to read on each visit
+	Hint wanted = Hint::None;
+
+	// cover the shaft so either side can see the hint
+	const float depth = pit.max.y - fish.position.y;
+	const bool near_octopus = fish.position.x >= pit.min.x && fish.position.x <= pit.max.x &&
+		depth >= hint_depth && depth <= quarter_depth + 5.0f; // stay visible just past the quarter mark
+
+	// remember the danger on the next visit
+	if (fish.active) {
+		if (hint_deaths.octopus && !tentacles_distracted && !tentacles_departed && near_octopus) {
+			wanted = Hint::Octopus;
+		} else if (hint_deaths.clam && !clam_wedged && glm::distance(fish.position, clam_center) <= clam_radius) {
+			wanted = Hint::Clam;
+		}
+
+		// remind the fish about the dark tunnel
+		if (!tunnel_finished && hint_deaths.worm && glm::distance(fish.position, tunnel_entrance) <= tunnel_radius) {
+			wanted = Hint::Tunnel;
+		}
+
+		// look for the key after distracting the octopus
+		const glm::vec2 chest_edge = glm::clamp(fish.position, chest.min, chest.max);
+		if (!tunnel_finished && tentacles_distracted && !chest_open &&
+			glm::distance(fish.position, chest_edge) <= fish.radius + chest_hint_range) {
+			wanted = Hint::Chest;
+		}
+	}
+
+	// show the hint once each visit
+	if (wanted != nearby_hint) {
+		nearby_hint = wanted;
+		hint_seconds_left = wanted == Hint::None ? 0.0f : read_time;
+	} else {
+		hint_seconds_left = std::max(0.0f, hint_seconds_left - elapsed);
+	}
 }

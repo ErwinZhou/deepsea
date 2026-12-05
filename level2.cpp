@@ -132,6 +132,13 @@ float Level2::pit_reveal(glm::vec2 const &position) const {
 	return across * below;
 }
 
+float Level2::tunnel_reveal(glm::vec2 const &position) const {
+	if (tunnel_finished() || puzzle.machine_running()) return 0.0f;
+	float across = 1.0f - glm::smoothstep(10.0f, 26.0f, std::abs(position.x - tunnel_entrance.x));
+	float below = 1.0f - glm::smoothstep(tunnel_entrance.y + 6.0f, tunnel_entrance.y + 18.0f, position.y);
+	return across * below;
+}
+
 void Level2::setup_octopus_pit(UnderwaterPhysics &physics) {
 	ground = {{
 		{physics.bounds_min, glm::vec2(pit_center.x - pit_half_width, seafloor_y)},
@@ -199,6 +206,7 @@ void Level2::setup_pit_seal(UnderwaterPhysics &physics) {
 		stone.position = crack + glm::vec2(2.0f * (float(i) - 0.5f * float(pit_seal.hits_left - 1)), 3.0f);
 		stone.radius = 0.45f;
 		stone.current_scale = 0.0f;
+		pit_rocks[i] = physics.bodies.size();
 		physics.bodies.push_back(stone);
 	}
 }
@@ -259,7 +267,6 @@ void Level2::check_puzzle_hits(UnderwaterPhysics &physics) {
 			seal.shudder = 0.25f;
 			if (seal.hits_left == 0) {
 				count = 24;
-				progress.puzzle_flags |= Checkpoint::pit_open;
 			}
 			update_pit_seal_obstacles(physics);
 		}
@@ -270,7 +277,9 @@ void Level2::check_puzzle_hits(UnderwaterPhysics &physics) {
 		}
 		Sound::play_3D(*seal_hit_sound, 0.25f, glm::vec3(contact, 0.0f), 18.0f);
 	}
-	puzzle.check_puzzle_hits(physics, &progress);
+
+	// let the pearl reach the open pit
+	puzzle.check_puzzle_hits(physics, pit_seal.hits_left == 0, &progress);
 }
 
 void Level2::draw_pit_seal(DrawSprites const &sprites, glm::mat4 const &world_to_clip) const {
@@ -291,10 +300,11 @@ void Level2::draw_pit_seal(DrawSprites const &sprites, glm::mat4 const &world_to
 void Level2::setup_tunnel(UnderwaterPhysics &physics) {
 	// compute tunnel related attributes
 	tunnel_size = tunnel_width * glm::vec2(1.0f, float(tunnel_texture.pixel_size.y) / float(tunnel_texture.pixel_size.x));
-	const float tunnel_left = physics.bounds_min.x + tunnel_start_fraction * (physics.bounds_max.x - physics.bounds_min.x);
+	const float tunnel_left = physics.bounds_min.x + tunnel_start_fraction * (physics.bounds_max.x - physics.bounds_min.x) + tunnel_offset;
 
 	tunnel_center = glm::vec2(tunnel_left + 0.5f * tunnel_size.x,
 		physics.bounds_max.y - 0.5f * tunnel_size.y);
+	tunnel_entrance = tunnel_center + (glm::vec2(TunnelEntranceUV.x, 1.0f - TunnelEntranceUV.y) - 0.5f) * tunnel_size;
 	key_position = tunnel_center + glm::vec2((TunnelEndUV.x - 0.5f) * tunnel_size.x - key_left_offset,
 		(0.5f - TunnelEndUV.y) * tunnel_size.y - key_end_inset);
 
@@ -557,17 +567,22 @@ std::optional<size_t> Level2::setup(UnderwaterPhysics &physics, Camera2D &camera
 	physics.bounds_max = glm::vec2(0.5f * level_length, 0.5f * corridor_height);
 	physics.obstacles.clear();
 	setup_tunnel(physics);
+	const float floor = seafloor_y;
+	pit_center = glm::vec2(glm::mix(physics.bounds_min.x, physics.bounds_max.x, 1.0f / 6.0f), floor);
+	const float clam_x = pit_center.x + 38.0f;
+	door_center = glm::vec2(clam_x + 28.0f,
+		floor + door_height * (2020.0f - 1024.0f) / 2048.0f);
 	
 	//keep the tunnel's full height, with a lower roof over the open water
 	float tunnel_left = tunnel_center.x - 0.5f * tunnel_size.x;
 	float tunnel_right = tunnel_center.x + 0.5f * tunnel_size.x;
 	float roof = seafloor_y + low_ceiling_height;
-	float door_room_left = physics.bounds_max.x - 40.0f;
+	float machine_room_left = physics.bounds_max.x - 40.0f;
 
 	ceiling = {{
 		{glm::vec2(physics.bounds_min.x, roof), glm::vec2(tunnel_left, physics.bounds_max.y)},
-		{glm::vec2(tunnel_right, roof), glm::vec2(door_room_left, physics.bounds_max.y)},
-		{glm::vec2(door_room_left, seafloor_y + 34.0f), physics.bounds_max}
+		{glm::vec2(tunnel_right, roof), glm::vec2(machine_room_left, physics.bounds_max.y)},
+		{glm::vec2(machine_room_left, floor + 34.0f), physics.bounds_max}
 	}};
 
 	for (StaticBox2D const &part : ceiling) physics.obstacles.push_back(part);
@@ -586,22 +601,12 @@ std::optional<size_t> Level2::setup(UnderwaterPhysics &physics, Camera2D &camera
 	/**
 	 * Clamp with Pearl Puzzle
 	 */
-	//leave room between clamp and flashlight
-	constexpr float clam_offset_from_lamp = 20.0f;
-	const float clam_x = flashlights[0].anchor.x + clam_offset_from_lamp;
-
-	const float floor = seafloor_y;
-	pit_center = glm::vec2(glm::mix(physics.bounds_min.x, physics.bounds_max.x, 1.0f / 6.0f), floor);
 	finale_started = false;
 	const size_t ground_start = physics.obstacles.size();
 	setup_octopus_pit(physics);
 	puzzle.setup(physics, glm::vec2(clam_x, floor + 0.5f * Level2Puzzle::clam_height),
 		pit_center + glm::vec2(0.0f, -chest_depth),
 		glm::vec2(glm::mix(physics.bounds_min.x, physics.bounds_max.x, 5.0f / 6.0f), floor + 0.5f * Level2Puzzle::scanner_height), *key_body, pit_depth, ground_start);
-
-	//align the visible right and bottom edges with the level bounds
-	door_center = glm::vec2(physics.bounds_max.x - door_height * (887.0f - 512.0f) / 2048.0f,
-		seafloor_y + door_height * (2020.0f - 1024.0f) / 2048.0f);
 
 	// reserve the tunnel before placing pipes
 	puzzle.decorate(physics, std::mt19937(random_seed),
@@ -670,8 +675,7 @@ void Level2::update_worm(UnderwaterPhysics &physics, size_t player_body, glm::ve
 	}
 
 	const glm::vec2 previous_head = worm.head; // make its body infinite long
-	const glm::vec2 entrance = tunnel_center + (glm::vec2(TunnelEntranceUV.x, 1.0f - TunnelEntranceUV.y) - 0.5f) * tunnel_size;
-	worm.chase(player.position, entrance, elapsed);
+	worm.chase(player.position, tunnel_entrance, elapsed);
 	if (worm_screech) worm_screech->set_position(glm::vec3(worm.head, 0.0f), elapsed);
 
 	//fit the bite to the oval inside the teeth
@@ -688,7 +692,9 @@ void Level2::update_worm(UnderwaterPhysics &physics, size_t player_body, glm::ve
 	const float length_squared = glm::dot(step, step);
 	const float time = length_squared > 0.0f ? glm::clamp(-glm::dot(start, step) / length_squared, 0.0f, 1.0f) : 0.0f;
 	const glm::vec2 closest = start + time * step;
+
 	if (glm::dot(closest, closest) <= 1.0f) {
+		puzzle.hint_deaths.worm = true; // update status, give hints next time
 		player.active = false;
 		player.velocity = glm::vec2(0.0f);
 		player.force = glm::vec2(0.0f);
@@ -702,16 +708,15 @@ void Level2::check_tunnel_exit(Body2D const &player, glm::vec2 previous_position
 	}
 
 	// the tunnel mouth opens downward at row 541
-	const glm::vec2 entrance = tunnel_center + (glm::vec2(TunnelEntranceUV.x, 1.0f - TunnelEntranceUV.y) - 0.5f) * tunnel_size;
-	if (previous_position.y <= entrance.y || player.position.y > entrance.y) {
+	if (previous_position.y <= tunnel_entrance.y || player.position.y > tunnel_entrance.y) {
 		return;
 	}
 
 	// the opening spans pixels 615 through 660
-	const float fraction = (entrance.y - previous_position.y) / (player.position.y - previous_position.y);
+	const float fraction = (tunnel_entrance.y - previous_position.y) / (player.position.y - previous_position.y);
 	const float crossing_x = glm::mix(previous_position.x, player.position.x, fraction);
 	const float pixel_width = tunnel_size.x / 1180.0f;
-	if (crossing_x >= entrance.x - 22.0f * pixel_width && crossing_x < entrance.x + 24.0f * pixel_width) {
+	if (crossing_x >= tunnel_entrance.x - 22.0f * pixel_width && crossing_x < tunnel_entrance.x + 24.0f * pixel_width) {
 		progress.finish_puzzle(Level2Checkpoint::Tunnel);
 	}
 }
@@ -739,41 +744,27 @@ void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &c
 	chips.erase(std::remove_if(chips.begin(), chips.end(), [](Chip const &chip) { return chip.life <= 0.0f; }), chips.end());
 	puzzle.update(elapsed, physics, player_body, camera, pit_seal.hits_left == 0);
 	if (puzzle.machine_running() && big_fish.state == BigFish::Waiting) {
-		//clear the raised bank before the chase reaches the pit
-		for (size_t i = mound_begin[1]; i < mound_end[1]; ++i) {
-			physics.obstacles[i].min.y = std::min(physics.obstacles[i].min.y, seafloor_y);
-			physics.obstacles[i].max.y = std::min(physics.obstacles[i].max.y, seafloor_y);
-		}
+		clear_chase_bank(physics);
 	}
 	update_big_fish(elapsed, physics.bodies[player_body], camera);
 
 	if (!finale_started && big_fish.swimming() && player.active
 		&& big_fish.mouth_position().x <= pit_center.x) {
-		//the octopus catches the jaws above its pit
-		finale_started = true;
-		big_fish.position.x += pit_center.x - big_fish.mouth_position().x;
-		big_fish.hold_open(seafloor_y + 2.0f);
-		puzzle.lose_pearl();
-		stop_chase_sounds();
-		glm::vec3 at = glm::vec3(big_fish.mouth_position(), 0.0f);
-		Sound::play_3D(BigFish::arrival_sound(), BigFish::arrival_volume, at, BigFish::arrival_reach);
-
-		//the bases stay hidden deep in the octopus pit
-		std::array<glm::vec2, 8> roots;
-		for (size_t i = 0; i < roots.size(); ++i) {
-			roots[i] = pit_center + glm::vec2(-10.5f + 3.0f * float(i), -pit_depth);
-		}
-		arms.shoot(roots);
+		start_mouth_puzzle(false);
 	}
 
 	if (finale_started) {
 		arms.hold_big_fish(finale_arm_targets(), elapsed);
 		update_rockfall(elapsed, physics, physics.bodies[player_body], camera);
+
 		if (player.active && !escaped && arms.holding_big_fish() && player.position.x >= ending_exit().x && big_fish.in_mouth(player.position)) {
 			escaped = true;
 			if (ambient) ambient->set_volume(0.0f, death_fade_time);
 			if (collapse_sound) collapse_sound->stop(death_fade_time);
 		}
+
+		// hide the hint for the rest of this attempt
+		if (!player.active || escaped || exit_light(player.position) > 0.0f) mouth_hint = MouthHint::Finished;
 	}
 
 	if (!player.active) {
@@ -785,6 +776,14 @@ void Level2::update(float elapsed, UnderwaterPhysics &physics, Camera2D const &c
 		}
 		death_time += elapsed;
 	}
+
+	// check hints after all dangers have moved
+	puzzle.update_hint(player, pit_bounds(), tunnel_entrance, tunnel_finished(), elapsed);
+}
+
+float Level2::exit_light(glm::vec2 position) const {
+	constexpr float light_radius = 14.0f; // distance where the exit starts turning white
+	return 0.8f * (1.0f - glm::smoothstep(0.0f, light_radius, glm::distance(position, ending_exit())));
 }
 
 bool Level2::restart_requested() const {
@@ -812,7 +811,7 @@ glm::vec3 Level2::prepare_water(Water::Look &look, UnderwaterPhysics const &phys
 	look.brightness = scene_brightness;
 	look.time = clock;
 
-	puzzle.add_lights(look);
+	puzzle.add_lights(look, physics);
 	if (finale_started) {
 		//light comes through the passage behind the jaws
 		look.glow_radius = glm::vec2(12.0f, 14.0f);
@@ -937,18 +936,18 @@ void Level2::draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, Un
 		sprites.draw(door_texture, world_to_clip, door_center, door_size, 0.0f, false, glm::u8vec4(0, 0, 0, 255));
 		const glm::vec2 edge_size(0.16f * door_size.x, door_size.y);
 		const glm::vec2 hinge = door_center + glm::vec2(0.34f * door_size.x, 0.0f);
-		sprites.draw(door_texture, world_to_clip, hinge, edge_size);
+		sprites.draw(door_texture, world_to_clip, hinge, edge_size, 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 
 	} else {
-		sprites.draw(door_texture, world_to_clip, door_center, door_size);
-		sprites.draw(door_wheel_texture, world_to_clip, door_center, door_size, wheel_angle);
+		sprites.draw(door_texture, world_to_clip, door_center, door_size, 0.0f, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
+		sprites.draw(door_wheel_texture, world_to_clip, door_center, door_size, wheel_angle, false, glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 		//the arrow fills as the wheel opens
 		float opened = glm::clamp(wheel_angle / wheel_open_angle, 0.0f, 1.0f);
 		float radius = wheel_radius * 1.03f;
 		auto stroke = [&](glm::vec2 const &a, glm::vec2 const &b, uint8_t shade) {
 			glm::vec2 delta = b - a;
 			sprites.draw(wheel_mark_texture, world_to_clip, 0.5f * (a + b), glm::vec2(glm::length(delta), 0.08f),
-				std::atan2(delta.y, delta.x), false, glm::u8vec4(shade, shade, shade, 255), 0.0f, DrawSprites::Stone);
+				std::atan2(delta.y, delta.x), false, glm::u8vec4(shade, shade, shade, 255), 0.0f, DrawSprites::Submerged);
 		};
 		constexpr int steps = 32;
 		for (int i = 0; i < steps; ++i) {
@@ -963,11 +962,6 @@ void Level2::draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, Un
 		stroke(tip + glm::vec2(0.45f, 0.7f), tip, 180);
 	}
 
-	if (jelly_body && physics.bodies[*jelly_body].active) {
-		const float pulse = 1.0f + 0.035f * std::sin(clock * 1.3f);
-		sprites.draw(*jellyfish_texture, world_to_clip, jelly_position(physics.bodies[*jelly_body]), glm::vec2(1.8f * pulse, 2.15f / pulse),
-			0.04f * std::sin(clock * 0.4f), false, glm::u8vec4(175, 185, 190, 165), 0.0f, DrawSprites::Emissive);
-	}
 
 	/**
 	 * Tunnel Related
@@ -975,7 +969,8 @@ void Level2::draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, Un
 	for (Flashlight const &flashlight : flashlights) {
 		const glm::vec2 size(flashlight.height * float(flashlight_texture.pixel_size.x) / float(flashlight_texture.pixel_size.y),
 			flashlight.height);
-		sprites.draw(flashlight_texture, world_to_clip, flashlight.center, size, glm::radians(flashlight.tilt));
+		sprites.draw(flashlight_texture, world_to_clip, flashlight.center, size, glm::radians(flashlight.tilt), false,
+			glm::u8vec4(255), 0.0f, DrawSprites::Submerged);
 	}
 	for (Coral const &coral : corals) {
 		sprites.draw(coral_texture, world_to_clip, coral.position, glm::vec2(coral_size), coral.angle,
@@ -1007,6 +1002,12 @@ void Level2::draw(DrawSprites const &sprites, glm::mat4 const &world_to_clip, Un
 	sprites.draw(flashlight_base_texture, world_to_clip, ledge_center, ledge_size, 0.0f, false,
 		glm::u8vec4(0, 0, 0, 255), 0.0f, DrawSprites::Pillar);
 	puzzle.draw(sprites, world_to_clip, physics);
+	if (jelly_body && physics.bodies[*jelly_body].active) {
+		const float pulse = 1.0f + 0.035f * std::sin(clock * 1.3f);
+		sprites.draw(*jellyfish_texture, world_to_clip, jelly_position(physics.bodies[*jelly_body]), glm::vec2(1.8f * pulse, 2.15f / pulse),
+			0.04f * std::sin(clock * 0.4f), false, glm::u8vec4(175, 185, 190, 165), 0.0f, DrawSprites::Emissive);
+	}
+
 	draw_pit_seal(sprites, world_to_clip);
 	for (StaticBox2D const &part : ceiling) {
 		sprites.draw(floor_texture, world_to_clip, 0.5f * (part.min + part.max), part.max - part.min,
@@ -1059,6 +1060,11 @@ void Level2::update_rockfall(float elapsed, UnderwaterPhysics const &physics, Bo
 	//start the collapse timer once all eight arms grip the jaws
 	if (grab_time < 0.0f) {
 		if (!arms.holding_big_fish()) return;
+
+		// save the chase once the arms hold the jaws
+		if (player.active) progress.finish_puzzle(Level2Checkpoint::Mouth);
+
+		// give the player time before rocks start falling
 		grab_time = 0.0f;
 		next_rock_time = rock_delay;
 		Sound::play_3D(*bite_sample, 0.35f, glm::vec3(big_fish.mouth_position(), 0.0f), 35.0f);
@@ -1105,6 +1111,9 @@ void Level2::update_rockfall(float elapsed, UnderwaterPhysics const &physics, Bo
 			}
 			continue;
 		}
+		// show the hint when the first rock falls
+		if (mouth_hint == MouthHint::Waiting) mouth_hint = MouthHint::Showing;
+
 		// same fall as level 1's hanging rock, straight down
 		rock.velocity += rock_gravity * elapsed;
 		rock.position.y -= rock.velocity * elapsed;
@@ -1149,6 +1158,30 @@ void Level2::draw_rockfall(DrawSprites const &sprites, glm::mat4 const &world_to
 		sprites.draw(big_rock_texture, world_to_clip, position, glm::vec2(rock_size), rock.angle, false,
 			glm::u8vec4(255, 255, 255, uint8_t(255.0f * fade)), 0.0f, DrawSprites::Stone);
 	}
+}
+
+void Level2::clear_chase_bank(UnderwaterPhysics &physics) {
+	//clear the raised bank before the chase reaches the pit
+	for (size_t i = mound_begin[1]; i < mound_end[1]; ++i) {
+		physics.obstacles[i].min.y = std::min(physics.obstacles[i].min.y, seafloor_y);
+		physics.obstacles[i].max.y = std::min(physics.obstacles[i].max.y, seafloor_y);
+	}
+}
+
+void Level2::start_mouth_puzzle(bool already_held) {
+	//the octopus catches the jaws above its pit
+	finale_started = true;
+	big_fish.hold_open({pit_center.x, seafloor_y + 2.0f}, already_held);
+	puzzle.lose_pearl();
+	stop_chase_sounds();
+
+	//the bases stay hidden deep in the octopus pit
+	std::array<glm::vec2, 8> roots;
+	for (size_t i = 0; i < roots.size(); ++i) {
+		roots[i] = pit_center + glm::vec2(-10.5f + 3.0f * float(i), -pit_depth);
+	}
+	arms.shoot(roots, already_held);
+	arms.hold_big_fish(finale_arm_targets(), 0.0f);
 }
 
 std::array<glm::vec2, 8> Level2::finale_arm_targets() const {
@@ -1296,16 +1329,19 @@ void Level2::resume_checkpoint(UnderwaterPhysics &physics, size_t player_body, C
 	progress.checkpoint = entry.checkpoint;
 	progress.puzzle_flags = entry.puzzle_flags;
 
-	// reopen the pit before placing the fish
-	if ((progress.puzzle_flags & Checkpoint::pit_open) != 0) {
+	// remove the wall and rocks after the octopus takes the pearl
+	if ((progress.puzzle_flags & puzzle_flag(Point::Octopus)) != 0) {
 		pit_seal.hits_left = 0;
 		update_pit_seal_obstacles(physics);
+		for (size_t rock : pit_rocks) {
+			physics.bodies[rock].active = false;
+		}
 	}
+
 	Body2D &player = physics.bodies[player_body];
 
-	// leave room below the narrow tunnel mouth
-	const glm::vec2 mouth = tunnel_center + (glm::vec2(TunnelEntranceUV.x, 1.0f - TunnelEntranceUV.y) - 0.5f) * tunnel_size;
-	const glm::vec2 tunnel_spawn = mouth - glm::vec2(0.0f, 6.0f);
+	// leave space below the narrow tunnel mouth
+	const glm::vec2 tunnel_spawn = tunnel_entrance - glm::vec2(0.0f, 6.0f);
 	if (tunnel_finished()) {
 		worm.stopped = true;
 	}
@@ -1325,4 +1361,11 @@ void Level2::resume_checkpoint(UnderwaterPhysics &physics, size_t player_body, C
 
 	// restore the shell, arms, chest and machine
 	puzzle.restore(physics, player, entry, carried_body);
+
+	// start just outside the teeth above the pit
+	if (entry.checkpoint == Point::Mouth) {
+		clear_chase_bank(physics);
+		start_mouth_puzzle(true);
+		player.position = pit_center + glm::vec2(-8.0f, 6.0f);
+	}
 }

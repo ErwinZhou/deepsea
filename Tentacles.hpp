@@ -26,7 +26,7 @@ struct Tentacles {
 	void draw_backdrop(glm::mat4 const &world_to_clip) const;
 
 	//reach up and hold the big fish's jaws
-	void shoot(std::array<glm::vec2, 8> const &roots);
+	void shoot(std::array<glm::vec2, 8> const &roots, bool already_holding);
 	void hold_big_fish(std::array<glm::vec2, 8> const &targets, float elapsed);
 	bool holding_big_fish() const;
 	bool shooting = false;

@@ -33,13 +33,16 @@ PlayMode::PlayMode(LevelId start_level, Checkpoint const &entry, std::string con
 		test_level->setup(physics, camera, fish_body);
 	} else if (level_id == LevelId::Three) {
 		level3.emplace();
-		level3->setup(physics, camera, fish_body);
+		std::optional<Body2D> belly = entry.belly_contents;
+		carried_body = level3->setup(physics, camera, fish_body, belly);
+		if (carried_body) state = FishState::Fat;
+		
 	} else {
 		assert(level_id == LevelId::Two && "play mode requires a supported level");
 		level2.emplace(max_swim_speed);
 		// loose puzzle items come back beside the checkpoint
 		std::optional<Body2D> belly = entry.belly_contents;
-		if (entry.puzzle_flags != 0 && belly && belly->kind != Body2D::Rock && belly->kind != Body2D::Trash) {
+		if (entry.puzzle_flags != 0 && belly && belly->kind != Body2D::Trash) {
 			belly.reset();
 		}
 		carried_body = level2->setup(physics, camera, fish_body, belly);
@@ -78,6 +81,10 @@ glm::vec2 PlayMode::camera_target() const {
 		position.x = glm::mix(position.x, focus.x, 0.5f * pit_camera_blend);
 		position.y = glm::mix(position.y, std::min(position.y, focus.y), pit_camera_blend);
 		position.y = std::max(position.y, physics.bodies[fish_body].position.y - 0.5f * camera.view_size.y + 4.0f);
+		//show where the lamp leads while keeping the fish in the lower part of the view
+		float above = std::min(level2->tunnel_focus().y,
+			physics.bodies[fish_body].position.y + 0.5f * camera.view_size.y - 6.0f);
+		position.y = glm::mix(position.y, std::max(position.y, above), tunnel_camera_blend);
 	}
 	if (level2 && level2->ending_started()) {
 		glm::vec2 fish = physics.bodies[fish_body].position;
@@ -103,10 +110,13 @@ glm::vec2 PlayMode::camera_bounds_min() const {
 }
 
 std::optional<Body2D> PlayMode::carried_contents() const {
-	if (carried_body) {
-		return physics.bodies[*carried_body];
-	}
-	return std::nullopt;
+	if (!carried_body) return std::nullopt;
+
+	// leave rocks out of level two checkpoints
+	const Body2D &body = physics.bodies[*carried_body];
+	if (level2 && body.kind == Body2D::Rock) return std::nullopt;
+
+	return body;
 }
 
 void PlayMode::clear_input() {
@@ -154,7 +164,8 @@ void PlayMode::update(float elapsed) {
 			std::shared_ptr<Mode> const keep = shared_from_this();
 
 			if (level2) {
-				Mode::set_current(std::make_shared<PlayMode>(LevelId::Three, Checkpoint{.level = 3}, checkpoint_file, display_gain));
+				const Checkpoint entry{.level = 3, .belly_contents = carried_contents()};
+				Mode::set_current(std::make_shared<PlayMode>(LevelId::Three, entry, checkpoint_file, display_gain));
 				return;
 			}
 
@@ -197,6 +208,8 @@ void PlayMode::update(float elapsed) {
 		update_interaction();
 		if (level1) {
 			hit_stop = std::max(hit_stop, level1->before_physics(physics, float(UnderwaterPhysics::fixed_step)));
+		} else if (level3){
+			hit_stop = std::max(hit_stop, level3->before_physics(physics, float(UnderwaterPhysics::fixed_step)));
 		}
 		auto &fish = physics.bodies[fish_body];
 		glm::vec2 swim_thrust = move * swim_force;
@@ -244,8 +257,12 @@ void PlayMode::update(float elapsed) {
 		float reveal = level2->ending_started() ? 0.0f : level2->pit_reveal(physics.bodies[fish_body].position);
 		float response = reveal > pit_camera_blend ? 0.9f : 0.6f;
 		pit_camera_blend = glm::mix(pit_camera_blend, reveal, 1.0f - std::exp(-response * elapsed));
+		float tunnel = level2->tunnel_reveal(physics.bodies[fish_body].position);
+		float tunnel_response = tunnel > tunnel_camera_blend ? 1.2f : 0.7f;
+		tunnel_camera_blend = glm::mix(tunnel_camera_blend, tunnel, 1.0f - std::exp(-tunnel_response * elapsed));
 		float height = glm::mix(developer_mode ? 40.0f : 24.0f, 48.0f,
 			pit_camera_blend);
+		height = glm::mix(height, std::max(height, 40.0f), tunnel_camera_blend);
 		height = glm::mix(height, Level2::ending_height, ending_camera_blend);
 		//move closer during a capture
 		bool captured = level2->show_dead_fish();
@@ -343,6 +360,9 @@ void PlayMode::update(float elapsed) {
 		checkpoint.jelly_nearby = jelly_nearby;
 		const std::shared_ptr<PlayMode> next = std::make_shared<PlayMode>(level_id, checkpoint, checkpoint_file,
 			display_gain, developer_mode);
+
+		// remember what caught the fish last time
+		if (level2) next->level2->remember_hint_deaths(*level2);
 
 		// keep an unfinished save across a death
 		next->pending_save = pending_save;
@@ -469,9 +489,9 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 	if (level1) {
 		jelly_light = level1->prepare_water(water_look, physics, carried_body, view_center, render_view);
 	} else if (test_level) {
-		test_level->prepare_water(water_look);
+		test_level->prepare_water(water_look, physics);
 	} else if (level3) {
-		level3->prepare_water(water_look);
+		jelly_light = level3->prepare_water(water_look, physics, fish_body, carried_body);
 	} else {
 		jelly_light = level2->prepare_water(water_look, physics, fish_body, carried_body);
 	}
@@ -486,6 +506,7 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 	int level = 1;
 	if (level1) level = 1;
 	else if (level2) level = 2;
+	else if (level3) level = 3;
 
 	glm::vec2 background_min = physics.bounds_min;
 	if (level2) background_min.y = level2->surface_y();
@@ -504,7 +525,7 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 	} else if (test_level) {
 		test_level->draw(sprites, world_to_clip, physics);
 	} else if (level3) {
-		level3->draw(sprites, world_to_clip);
+		level3->draw(sprites, world_to_clip, physics);
 	} else {
 		level2->draw(sprites, world_to_clip, physics);
 	}
@@ -523,16 +544,19 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 		}
 	}
 	auto const &fish = physics.bodies[fish_body];
+
 	// the fish png faces right, so flip it when swimming left
 	const bool flip_x = std::abs(fish_visual_angle) > glm::radians(90.0f);
 	const float angle = flip_x ? fish_visual_angle - std::copysign(glm::radians(180.0f), fish_visual_angle) : fish_visual_angle;
 	SpriteTexture const &current_fish_texture = (carried_body && physics.bodies[*carried_body].kind == Body2D::Jelly) ? fat_glow_texture : state == FishState::Fat ? fat_texture
 		: state == FishState::Kirby ? kirby_texture : fish_texture;
 	glm::vec2 fish_size = sprite_size(current_fish_texture, fish_height);
+
 	if (fish.active || (test_level && test_level->show_dead_fish()) || (level2 && level2->show_dead_fish())) {
 		sprites.draw(current_fish_texture, world_to_clip, fish.position, fish_size, angle, flip_x,
 			glm::u8vec4(255), 0.0f, DrawSprites::Player);
 	}
+	
 	if (level2) level2->draw_grip(world_to_clip);
 	if (level1) {
 		level1->draw_foreground(sprites, world_to_clip);
@@ -543,7 +567,11 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 
 	if (level1) {
 		level1->draw_overlay(sprites, world_to_clip, physics, view_center, render_view);
+	} else if (level2 && level2->visible_hint() != Hint::None) {
+		// show hints if there is one needed
+		draw_puzzle_hint(level2->visible_hint(), world_to_clip, fish.position, view_center, render_view);
 	}
+
 	float fade = 0.0f;
 	if (transition_time >= 0.0f) {
 		fade = transition_time / transition_fade_time;
@@ -553,8 +581,8 @@ void PlayMode::draw(glm::uvec2 const &drawable_size) {
 		fade = test_level->fade_amount();
 	}
 	if (level2 && level2->ending_started() && fish.active) {
-		float distance = glm::distance(fish.position, level2->ending_exit());
-		float white = 0.8f * (1.0f - glm::smoothstep(0.0f, 14.0f, distance));
+		float white = level2->exit_light(fish.position);
+
 		if (level2->exit_reached()) white = glm::mix(0.8f, 1.0f, std::clamp(fade, 0.0f, 1.0f));
 		level2->draw_exit_fade(sprites, world_to_clip, view_center, render_view, white);
 	} else {

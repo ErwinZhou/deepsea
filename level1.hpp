@@ -3,6 +3,7 @@
 #include "DrawSprites.hpp"
 #include "UnderwaterPhysics.hpp"
 #include "BigFish.hpp"
+#include "Hints.hpp"
 #include "Camera2D.hpp"
 #include "Sound.hpp"
 
@@ -156,6 +157,19 @@ private:
 	char const *wanted_hint(UnderwaterPhysics const &physics, std::optional<size_t> carried_body) const;
 	char const *shown_hint = nullptr;
 	float hint_amount = 0.0f;
+
+	/**
+	 * Level 1 Puzzle Hints
+	 */
+	// distance from the hanging rock and the wall crack
+	static constexpr float hanging_hint_radius = 5.0f;
+	static constexpr float wall_hint_radius = 5.0f;
+	// seconds to read a hint on each visit
+	static constexpr float puzzle_hint_duration = 10.0f;
+	Hint nearby_hint = Hint::None;
+	float hint_seconds_left = 0.0f;
+	Hint nearby_puzzle_hint(Body2D const &fish) const;
+
 	//carrying the jellyfish lights the way but leaves no room for a rock
 	//design based on https://frictionalgames.com/2013-12-the-five-foundational-design-pillars-of-soma/
 	//the light fades from 1 to 0 over jelly_fade_time once the big fish reaches a jellyfish left behind

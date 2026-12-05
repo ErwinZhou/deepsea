@@ -261,9 +261,9 @@ bool TestLevel::show_dead_fish() const {
 	return puzzle.show_dead_fish();
 }
 
-void TestLevel::prepare_water(Water::Look &look) const {
+void TestLevel::prepare_water(Water::Look &look, UnderwaterPhysics const &physics) const {
 	look.glows.clear();
-	puzzle.add_lights(look);
+	puzzle.add_lights(look, physics);
 	look.beams.clear();
 	for (Flashlight const &flashlight : flashlights) look.beams.push_back(flashlight.light);
 	look.blockers.clear();
