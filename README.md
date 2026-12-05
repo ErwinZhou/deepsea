@@ -6,6 +6,9 @@ A 2D underwater horror exploration game about a small fish surviving the chase o
 
 Team: Haoran Xie, Yuchen Zhou, Sarah Garland.
 
+## Check out and Play
+**Our full game is already published on itch. Check it out and play it [here](https://kaminame.itch.io/deepsea)!**
+
 ## Build and run
 
 You need Node.js, a C++20 compiler, and the course's `nest-libs` in a folder next to this one. [NEST.md](NEST.md) has the full setup.
